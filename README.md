@@ -81,6 +81,19 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the rules for changes and pull reques
 
 Vercel builds every pull request as a preview and deploys `main` to the live URL. `npm run build` writes a static site to `dist/`. `vercel.json` sets the response headers: a Content Security Policy (scripts from the site only; styles and fonts from the site and Google Fonts; data from any `https:` URL, since you choose the data source), no framing, `nosniff` and no referrer.
 
+## Self-hosting with a container
+
+The `Dockerfile` builds the site and serves it with nginx as an unprivileged user (uid 101) on port 8080, with the same response headers as `vercel.json`. No image is published; build it yourself:
+
+```bash
+docker build -t budgetgate-dashboard .
+docker run --rm -p 8080:8080 \
+  -v "$PWD/histories:/usr/share/nginx/html/histories:ro" \
+  budgetgate-dashboard
+```
+
+Open http://localhost:8080 and enter `/histories/history.json` (any file in the mounted folder) as the data source; `/histories/` lists the files. The mount is optional: `https://` and `github://` sources work as on the live site. History files are revalidated on every load, so a changed file shows on refresh. CI builds the image and checks the page, a mounted history and the headers (`docker/smoke-test.mjs`).
+
 ## Community
 
 Questions and ideas: [GitHub Discussions](https://github.com/BudgetGate/soroban-budget-core/discussions). Contributions are welcome; see [`CONTRIBUTING.md`](CONTRIBUTING.md) and the [open issues](https://github.com/BudgetGate/soroban-budget-dashboard/issues).
