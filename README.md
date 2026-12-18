@@ -17,6 +17,14 @@ A web app that charts a history of [Budget Gate](https://github.com/BudgetGate/s
 
 Budget Gate is not audited and not production-ready.
 
+<p align="center">
+  <img src=".github/screenshots/overview.png" width="480" alt="Status cards for a real history: latest commit 7de6fca, regression state Clear, 6 functions tracked; below them, Trend alerts says no function is trending toward a cap or creeping up, followed by the rules.">
+</p>
+<p align="center">
+  <img src=".github/screenshots/function-history.png" alt="The history table for deposit_alice, newest first: the same values at every commit from 79c99ec on, with ±0% changes, and &quot;not in this snapshot&quot; for the older commits.">
+</p>
+<p align="center"><sub>A real public history: <a href="https://github.com/BudgetGate/budgetgate-action-test">budgetgate-action-test</a>'s, at commit db46827. Made with <code>npm run screenshots</code>.</sub></p>
+
 ## What it shows
 
 - **Data source.** Enter a URL in the `DATASOURCE_URL` box. It must return JSON in one of these forms, using [core snapshots](https://github.com/BudgetGate/soroban-budget-core/blob/main/SCHEMA.md) with `schema_version` `1.0` or `2.0`:
@@ -73,6 +81,7 @@ npm run lint      # oxlint
 npm test          # Vitest
 npm run test:coverage  # Vitest with a coverage summary (CI runs this)
 npm run build     # type-check, then build into dist/
+npm run screenshots  # rebuild and retake .github/screenshots/ (needs: npx playwright-core install chromium)
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the rules for changes and pull requests.
