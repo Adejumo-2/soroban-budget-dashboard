@@ -1,4 +1,4 @@
-﻿import { describe, it, expect } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import type { Snapshot, SnapshotFunction } from './api';
 import { compareFunctionNames, comparisonRows, cpuRegressions, functionChanges, functionHistory, functionKey, functionSummaries, groupFunctionSummaries, hasCpuRegression, METRIC_KEYS, metricValue, OTHER_KEY, STACK_NAMED, stackedSeries, toChartPoints, topMovers, toRelativePoints } from './metrics';
 import type { ChartPoint, FunctionRow, MetricKey } from './metrics';
@@ -153,7 +153,7 @@ describe('hasCpuRegression', () => {
     { name: 'a name repeated in the latest snapshot', snapshots: [[cpu(100)], [cpu(100), cpu(900)]], want: false },
     { name: 'a name repeated in the previous snapshot', snapshots: [[cpu(100), cpu(100)], [cpu(900)]], want: false },
   ];
-  it.each(cases)('$name â†’ $want', ({ snapshots, want }) => {
+  it.each(cases)('$name → $want', ({ snapshots, want }) => {
     expect(hasCpuRegression(snapshots.map(functions => snapshot(functions)))).toBe(want);
   });
 });
