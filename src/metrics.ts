@@ -128,6 +128,8 @@ export function toChartPoints(snapshots: Snapshot[], selectedFunction: string, e
 // One function's measurement in one snapshot, for the drill-down tables.
 export interface FunctionRow {
   commit: string;
+  // The full commit SHA, for links to the commit's GitHub page.
+  commitSha: string;
   generatedAt: string;
   // false when the snapshot does not contain the function exactly once; values are then all null.
   present: boolean;
@@ -166,6 +168,7 @@ export function functionHistory(snapshots: Snapshot[], name: string, base: Chang
     const fn = uniqueFunction(snapshot, name);
     const row: FunctionRow = {
       commit: snapshot.commit_sha.substring(0, 7),
+      commitSha: snapshot.commit_sha,
       generatedAt: snapshot.generated_at,
       present: fn !== undefined,
       repeated: isRepeated(snapshot, name),
@@ -286,6 +289,60 @@ export function detectRegressions(snapshots: Snapshot[]): RegressionSummary {
     affectedMetrics: METRIC_KEYS.filter(key => affectedMetricSet.has(key)),
     comparable: true,
   };
+}
+
+export interface RegressionMetric {
+  key: MetricKey;
+  before: number;
+  after: number;
+  // null when the previous value was 0, so no percentage can be computed.
+  pctChange: number | null;
+}
+
+export interface RegressionOffender {
+  name: string;
+  // The metrics that regressed for this function, in METRIC_KEYS order.
+  metrics: RegressionMetric[];
+}
+
+// The functions behind a regression detected between the last two snapshots, using the same
+// rule as detectRegressions: each regressed metric, with its before and after values, largest
+// percent change first. A function missing from or repeated in either snapshot is not listed.
+export function regressionOffenders(snapshots: Snapshot[]): RegressionOffender[] {
+  if (snapshots.length < 2) return [];
+  const [previous, latest] = snapshots.slice(-2);
+  const offenders: RegressionOffender[] = [];
+  for (const { name } of latest.functions) {
+    const now = uniqueFunction(latest, name);
+    const before = uniqueFunction(previous, name);
+    if (!now || !before) continue;
+    const metrics: RegressionMetric[] = [];
+    for (const key of METRIC_KEYS) {
+      const beforeValue = valueOf(before, key);
+      const afterValue = valueOf(now, key);
+      if (beforeValue === null || afterValue === null) continue;
+      if (!isMetricRegression(beforeValue, afterValue)) continue;
+      metrics.push({
+        key,
+        before: beforeValue,
+        after: afterValue,
+        pctChange: beforeValue === 0 ? null : ((afterValue - beforeValue) / beforeValue) * 100,
+      });
+    }
+    if (metrics.length > 0) offenders.push({ name, metrics });
+  }
+  const rank = (offender: RegressionOffender) =>
+    Math.max(...offender.metrics.map(m => (m.pctChange === null ? Infinity : m.pctChange)));
+  return offenders.sort((a, b) => {
+    const ra = rank(a);
+    const rb = rank(b);
+    if (ra !== rb) {
+      if (ra === Infinity) return 1;
+      if (rb === Infinity) return -1;
+      return rb - ra;
+    }
+    return compareFunctionNames(a.name, b.name);
+  });
 }
 
 export interface NetworkSummary {

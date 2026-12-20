@@ -1,6 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { clearGithubCache, fetchSnapshotHistory, githubFetchInfo, maxAgeSeconds, parseHistory, rateLimitFrom, RateLimitError } from './api';
-import { historyOrderInfo } from './snapshotOrder';
+import { clearGithubCache, fetchSnapshotHistory, githubFetchInfo, githubRepoFromUrl, maxAgeSeconds, parseHistory, rateLimitFrom, RateLimitError } from './api';
 
 // Stands in for the network on github:// reads; a response body can be read only once, so each
 // call gets a new Response.
@@ -131,6 +130,25 @@ describe('parseHistory', () => {
     { name: 'rejects string read_entries', data: { snapshots: [snapshot('2.0', { functions: [validFn({ read_entries: '3' })] })] }, error: /^Snapshot 1 \(commit abcdef0\), function "mint" has invalid "read_entries"/ },
   ])('$name', ({ data, error }) => {
     expect(() => parseHistory(data)).toThrow(error);
+  });
+});
+
+describe('githubRepoFromUrl', () => {
+  it.each([
+    { name: 'a github:// history', url: 'github://BudgetGate/budgetgate-action-test/budgetgate-history/history.json', want: { owner: 'BudgetGate', repo: 'budgetgate-action-test' } },
+    { name: 'a raw.githubusercontent.com history', url: 'https://raw.githubusercontent.com/BudgetGate/budgetgate-action-test/budgetgate-history/history.json', want: { owner: 'BudgetGate', repo: 'budgetgate-action-test' } },
+    { name: 'percent-encoded segments', url: 'github://own%20er/re%2Fpo/main/history.json', want: { owner: 'own er', repo: 're/po' } },
+    { name: 'another https host', url: 'https://example.test/BudgetGate/repo/main/history.json', want: null },
+    { name: 'a raw URL over http', url: 'http://raw.githubusercontent.com/o/r/main/history.json', want: null },
+    { name: 'a github.com page URL', url: 'https://github.com/o/r/blob/main/history.json', want: null },
+    { name: 'github:// without enough parts', url: 'github://owner/repo', want: null },
+    { name: 'github:// with an empty owner', url: 'github:///repo/main/history.json', want: null },
+    { name: 'a raw URL with too few segments', url: 'https://raw.githubusercontent.com/owner/repo', want: null },
+    { name: 'a raw URL without a ref', url: 'https://raw.githubusercontent.com/owner/repo/', want: null },
+    { name: 'an empty string', url: '', want: null },
+    { name: 'a malformed URL', url: 'not a url', want: null },
+  ])('$name → $want', ({ url, want }) => {
+    expect(githubRepoFromUrl(url)).toEqual(want);
   });
 });
 

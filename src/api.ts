@@ -254,6 +254,45 @@ function githubErrorMessage(body: string): string {
   return body;
 }
 
+export interface GithubRepo {
+  owner: string;
+  repo: string;
+}
+
+function decodeSegment(segment: string): string | null {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return null;
+  }
+}
+
+// The GitHub repository a data source points to, for the two documented GitHub forms:
+// github://owner/repo/ref/path and https://raw.githubusercontent.com/owner/repo/ref/path.
+// Any other source has no repository to link to, so it returns null; a repo is never guessed.
+export function githubRepoFromUrl(dataSourceUrl: string): GithubRepo | null {
+  if (!dataSourceUrl) return null;
+  if (dataSourceUrl.startsWith('github://')) {
+    const parts = dataSourceUrl.slice('github://'.length).split('/');
+    if (parts.length < 4 || parts[0] === '' || parts[1] === '') return null;
+    const owner = decodeSegment(parts[0]);
+    const repo = decodeSegment(parts[1]);
+    return owner && repo ? { owner, repo } : null;
+  }
+  let url: URL;
+  try {
+    url = new URL(dataSourceUrl);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:' || url.hostname !== 'raw.githubusercontent.com') return null;
+  const parts = url.pathname.split('/').slice(1);
+  if (parts.length < 4 || parts[0] === '' || parts[1] === '') return null;
+  const owner = decodeSegment(parts[0]);
+  const repo = decodeSegment(parts[1]);
+  return owner && repo ? { owner, repo } : null;
+}
+
 // The Contents API address of a file. Each name is encoded, so one with a space, "#" or "?" works.
 function contentsUrl(owner: string, repo: string, ref: string, path: string): string {
   const [o, r, p, q] = [owner, repo, path, ref].map(encodeURIComponent);
