@@ -2,7 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "headers": [
     {
-      "source": "/((?!embed).*)",
+      "source": "/((?!embed\\.html).*)",
       "headers": [
         {
           "key": "Content-Security-Policy",

@@ -19,7 +19,7 @@ function vercelRule(source: string) {
   return Object.fromEntries(rule.headers.map(header => [header.key, header.value]));
 }
 
-const MAIN_SOURCE = '/((?!embed).*)';
+const MAIN_SOURCE = '/((?!embed\\.html).*)';
 const EMBED_SOURCE = '/embed.html';
 
 describe('container headers', () => {
@@ -35,6 +35,11 @@ describe('container headers', () => {
     const mainPattern = new RegExp(`^${MAIN_SOURCE}$`);
     expect(mainPattern.test('/')).toBe(true);
     expect(mainPattern.test('/embed.html')).toBe(false);
+    // Only embed.html is left out: any other path, even one starting with "embed", keeps the
+    // main page's headers, so the dashboard itself can never be framed through it.
+    for (const path of ['/embed', '/embedded', '/embeds/x', '/embedhtml', '/index.html']) {
+      expect(mainPattern.test(path)).toBe(true);
+    }
     expect(vercelRule(MAIN_SOURCE)['Content-Security-Policy']).toContain("frame-ancestors 'none'");
     expect(vercelRule(MAIN_SOURCE)['X-Frame-Options']).toBe('DENY');
     expect(vercelRule(EMBED_SOURCE)['Content-Security-Policy']).toContain('frame-ancestors *');

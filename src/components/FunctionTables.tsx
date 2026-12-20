@@ -120,7 +120,7 @@ function stabilityText(stability: FunctionStability): string {
       ? 'No measurements'
       : `Too few measurements (${stability.measurements} of ${MIN_STABILITY_MEASUREMENTS} needed)`;
   }
-  const parts = [`Changed in ${stability.changedCount} of ${stability.changes} measurements`];
+  const parts = [`Changed in ${stability.changedCount} of ${stability.changes} steps between measurements`];
   if (stability.usualAbsPct !== null) parts.push(`usual size ${formatMagnitude(stability.usualAbsPct)}`);
   if (stability.largestAbsPct !== null) parts.push(`largest ${formatMagnitude(stability.largestAbsPct)}`);
   const latest = stability.latest;
