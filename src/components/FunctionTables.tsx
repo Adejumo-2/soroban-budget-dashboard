@@ -55,6 +55,12 @@ function useColumnFormats(rows: FunctionRow[]): ColumnFormats {
   );
 }
 
+// Memory has its own column format, like each metric's (see useColumnFormats).
+function useMemoryFormat(rows: FunctionRow[]): (value: number) => ShownNumber {
+  const settings = useContext(NumberSettingsContext);
+  return useMemo(() => numberFormatter(rows.map(r => (r.present ? r.memory : null)), 'bytes', settings), [rows, settings]);
+}
+
 // What "Of network cap" means, so a share gives a feeling for the size of the numbers.
 const CAP_NOTE = 'Of network cap: the largest share of any per-transaction network limit (CPU, read and write bytes, footprint entries) the function used, with the limits read when it was measured. 100% is the most one transaction may use.';
 
@@ -104,18 +110,34 @@ function MetricCell({ row, metric, format }: { row: FunctionRow; metric: MetricK
   );
 }
 
+// Memory, only when the history has a usable value (see usableMemory in metrics.ts).
+function MemoryCell({ row, format }: { row: FunctionRow; format: (value: number) => ShownNumber }) {
+  const change = formatChange(row.memoryChangePct);
+  const up = (row.memoryChangePct ?? 0) > 0;
+  return (
+    <td className={`${td} text-right tabular-nums ${row.memory === null ? 'text-[#00ff9d]/40' : 'text-white'}`}>
+      {row.memory === null ? 'not reported' : <Num shown={format(row.memory)} />}
+      {change && <span className={`ml-2 ${up ? 'text-[#ff0080]' : 'text-[#00ff9d]/60'}`}>{change}</span>}
+    </td>
+  );
+}
+
 function SummaryTable({
   summaries,
   onSelect,
   caption,
+  showMemory,
   context,
 }: {
   summaries: FunctionSummary[];
   onSelect: (name: string) => void;
   caption: string;
+  showMemory: boolean;
   context: ExportContext;
 }) {
-  const formats = useColumnFormats(useMemo(() => summaries.map(s => s.latest), [summaries]));
+  const latestRows = useMemo(() => summaries.map(s => s.latest), [summaries]);
+  const formats = useColumnFormats(latestRows);
+  const memoryFormat = useMemoryFormat(latestRows);
   return (
     <>
     <div className="px-4 pt-2 pb-1">
@@ -129,6 +151,7 @@ function SummaryTable({
             <th className={th} scope="col">Function</th>
             <th className={th} scope="col">Measured at</th>
             {COLUMNS.map(c => <th key={c.key} className={`${th} text-right`} scope="col">{c.label}</th>)}
+            {showMemory && <th className={`${th} text-right`} scope="col">Memory bytes</th>}
             <th className={`${th} text-right`} scope="col">Of network cap</th>
           </tr>
         </thead>
@@ -153,10 +176,11 @@ function SummaryTable({
               {latest.present ? (
                 <>
                   {COLUMNS.map(c => <MetricCell key={c.key} row={latest} metric={c.key} format={formats[c.key]} />)}
+                  {showMemory && <MemoryCell row={latest} format={memoryFormat} />}
                   <td className={`${td} text-right tabular-nums text-[#00ff9d]/70`}>{formatCap(latest.pctOfNetworkCap)}</td>
                 </>
               ) : (
-                <td className={`${td} text-[#ff0080] uppercase`} colSpan={COLUMNS.length + 1}>{REPEATED_NOTE}</td>
+                <td className={`${td} text-[#ff0080] uppercase`} colSpan={COLUMNS.length + (showMemory ? 2 : 1)}>{REPEATED_NOTE}</td>
               )}
             </tr>
           ))}
@@ -172,6 +196,8 @@ interface FunctionsTableProps {
   onSelect: (name: string) => void;
   // Identifies the data source, so the grouping choice is remembered per source.
   sourceKey: string;
+  // Show a memory column: only when the history has a usable memory value.
+  showMemory?: boolean;
   // Source, network, commit and date written above a copied table.
   context: ExportContext;
 }
@@ -179,7 +205,7 @@ interface FunctionsTableProps {
 // Latest measurement of every function in the history; each row opens that function's history.
 // Grouping by contract is off by default and only inferred from function names, so it is
 // presented as a display choice rather than a property of the snapshot.
-function FunctionsTableView({ summaries, onSelect, sourceKey, context }: FunctionsTableProps) {
+function FunctionsTableView({ summaries, onSelect, sourceKey, context, showMemory = false }: FunctionsTableProps) {
   const [choice, setChoice] = useState(() => ({ sourceKey, separator: readStoredGrouping(sourceKey) }));
   const separator = choice.sourceKey === sourceKey ? choice.separator : readStoredGrouping(sourceKey);
 
@@ -236,7 +262,7 @@ function FunctionsTableView({ summaries, onSelect, sourceKey, context }: Functio
       </div>
 
       {!grouped ? (
-        <SummaryTable summaries={summaries} onSelect={onSelect} caption="All functions" context={context} />
+        <SummaryTable summaries={summaries} onSelect={onSelect} caption="All functions" context={context} showMemory={showMemory} />
       ) : (
         <div className="space-y-4">
           {grouped.groups.map(group => (
@@ -245,7 +271,7 @@ function FunctionsTableView({ summaries, onSelect, sourceKey, context }: Functio
                 <span className="font-bold">{group.name}</span>
                 <span className="text-[#00ff9d]/60"> · {functionCount(group.summaries.length)} · {largestChangeText(group)}</span>
               </summary>
-              <SummaryTable summaries={group.summaries} onSelect={onSelect} caption={`Functions in ${group.name}`} context={context} />
+              <SummaryTable summaries={group.summaries} onSelect={onSelect} caption={`Functions in ${group.name}`} context={context} showMemory={showMemory} />
             </details>
           ))}
           {grouped.ungrouped.length > 0 && (
@@ -254,7 +280,7 @@ function FunctionsTableView({ summaries, onSelect, sourceKey, context }: Functio
                 <span className="font-bold">Ungrouped functions</span>
                 <span className="text-[#00ff9d]/60"> · {functionCount(grouped.ungrouped.length)}</span>
               </summary>
-              <SummaryTable summaries={grouped.ungrouped} onSelect={onSelect} caption="Functions without a group" context={context} />
+              <SummaryTable summaries={grouped.ungrouped} onSelect={onSelect} caption="Functions without a group" context={context} showMemory={showMemory} />
             </details>
           )}
           {grouped.groups.length === 0 && grouped.ungrouped.length === 0 && (
@@ -272,11 +298,13 @@ interface HistoryRowProps {
   highlighted: boolean;
   pinned: boolean;
   formats: ColumnFormats;
+  // The memory column's format, or null when the table has no memory column.
+  memoryFormat: ((value: number) => ShownNumber) | null;
   onOpen: (index: number) => void;
 }
 
 // Memoized, so moving the highlight re-renders only the row it leaves and the row it reaches.
-const HistoryRow = memo(function HistoryRow({ row, index, highlighted, pinned, formats, onOpen }: HistoryRowProps) {
+const HistoryRow = memo(function HistoryRow({ row, index, highlighted, pinned, formats, memoryFormat, onOpen }: HistoryRowProps) {
   return (
     <tr
       aria-current={pinned ? 'true' : undefined}
@@ -297,10 +325,11 @@ const HistoryRow = memo(function HistoryRow({ row, index, highlighted, pinned, f
       {row.present ? (
         <>
           {COLUMNS.map(c => <MetricCell key={c.key} row={row} metric={c.key} format={formats[c.key]} />)}
+          {memoryFormat && <MemoryCell row={row} format={memoryFormat} />}
           <td className={`${td} text-right tabular-nums text-[#00ff9d]/70`}>{formatCap(row.pctOfNetworkCap)}</td>
         </>
       ) : (
-        <td className={`${td} text-[#ff0080] uppercase`} colSpan={COLUMNS.length + 1}>
+        <td className={`${td} text-[#ff0080] uppercase`} colSpan={COLUMNS.length + (memoryFormat ? 2 : 1)}>
           {row.repeated ? REPEATED_NOTE : NOT_IN_SNAPSHOT}
         </td>
       )}
@@ -317,12 +346,15 @@ interface FunctionHistoryTableProps {
   highlightedIndex: number | null;
   pinnedIndex: number | null;
   onOpen: (index: number) => void;
+  // Show a memory column: only when the history has a usable memory value.
+  showMemory?: boolean;
 }
 
 // Every snapshot's measurement of one function, newest first, so a jump can be traced to its commit.
-function FunctionHistoryTableView({ name, rows, onBack, context, highlightedIndex, pinnedIndex, onOpen }: FunctionHistoryTableProps) {
+function FunctionHistoryTableView({ name, rows, onBack, context, highlightedIndex, pinnedIndex, onOpen, showMemory = false }: FunctionHistoryTableProps) {
   const newestFirst = [...rows].reverse();
   const formats = useColumnFormats(rows);
+  const memoryFormat = useMemoryFormat(rows);
   return (
     <section className="p-6 bg-black/40 border-t border-[#00ff9d]/20" aria-label={`History of ${name}`}>
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
@@ -350,6 +382,7 @@ function FunctionHistoryTableView({ name, rows, onBack, context, highlightedInde
               <th className={th} scope="col">Commit</th>
               <th className={th} scope="col">Generated</th>
               {COLUMNS.map(c => <th key={c.key} className={`${th} text-right`} scope="col">{c.label}</th>)}
+              {showMemory && <th className={`${th} text-right`} scope="col">Memory bytes</th>}
               <th className={`${th} text-right`} scope="col">Of network cap</th>
             </tr>
           </thead>
@@ -364,6 +397,7 @@ function FunctionHistoryTableView({ name, rows, onBack, context, highlightedInde
                   highlighted={index === highlightedIndex}
                   pinned={index === pinnedIndex}
                   formats={formats}
+                  memoryFormat={showMemory ? memoryFormat : null}
                   onOpen={onOpen}
                 />
               );
