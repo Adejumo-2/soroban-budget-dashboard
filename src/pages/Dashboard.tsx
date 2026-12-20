@@ -23,6 +23,7 @@ import { clearRecentSources, forgetRecentSource, loadRecentSources, rememberRece
 import { useHistory } from '../useHistory';
 import type { FetchInfo, HistoryState } from '../useHistory';
 import type { MetricSeries } from '../components/MetricChart';
+import type { ExportContext } from '../tableExport';
 import AxisModeSwitch from '../components/AxisModeSwitch';
 import { DEFAULT_AXIS_MODE, loadAxisModes, saveAxisModes } from '../axis';
 import type { AxisMode, AxisModes } from '../axis';
@@ -155,6 +156,11 @@ function HistoryView({ history, fetchInfo, isSample, selection: requestedSelecti
     () => selection.map(name => ({ name, rows: functionHistory(snapshots, name) })),
     [snapshots, selection]
   );
+  // Written above a copied table: where the numbers come from.
+  const exportContext = useMemo<ExportContext>(() => {
+    const latest = snapshots[snapshots.length - 1];
+    return { source: sourceKey, commit: latest.commit_sha.substring(0, 7), generatedAt: latest.generated_at, network: latest.network };
+  }, [snapshots, sourceKey]);
   const trends = useMemo(() => findTrends(snapshots), [snapshots]);
   const capRuleUsable = useMemo(() => capRuleApplies(snapshots), [snapshots]);
   const regression = useMemo(() => detectRegressions(snapshots), [snapshots]);
@@ -476,7 +482,7 @@ function HistoryView({ history, fetchInfo, isSample, selection: requestedSelecti
           resetKey={tableResetKey}
         >
           {selectedFunction === 'all' ? (
-            <FunctionsTable summaries={summaries} onSelect={onSelect} sourceKey={sourceKey} />
+            <FunctionsTable summaries={summaries} onSelect={onSelect} sourceKey={sourceKey} context={exportContext} />
           ) : (
             selectedHistories.map(h => (
               <FunctionHistoryTable
@@ -487,6 +493,7 @@ function HistoryView({ history, fetchInfo, isSample, selection: requestedSelecti
                 highlightedIndex={pinnedIndex ?? hoveredIndex}
                 pinnedIndex={pinnedIndex}
                 onOpen={openSnapshot}
+                context={exportContext}
               />
             ))
           )}
