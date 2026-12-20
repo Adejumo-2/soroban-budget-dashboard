@@ -481,7 +481,7 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
 
         <DownloadHistory history={history} source={source} selection={{ functions: selection, ...visibleRange }} />
 
-        <div ref={chartsRef} tabIndex={-1} aria-label="Charts" className="outline-none">
+        <div ref={chartsRef} tabIndex={-1} role="group" aria-label="Charts" className="outline-none">
         <p className="px-6 pt-4 text-[10px] text-[#00ff9d]/50 uppercase">
           Point at a commit to see it on every chart. Select it to keep it marked and open its details.
         </p>
