@@ -41,6 +41,8 @@ interface MetricChartProps {
   // Mark the points whose rise since the previous measurement is above the regression limit. The
   // rows must carry the rises (withRegressionMarks); without them nothing is marked.
   markers?: boolean;
+  // The regression limit the rows were marked with; defaults to REGRESSION_LIMIT_PCT.
+  regressionLimitPct?: number;
   // The rows are the sum over all functions, so a marker refers to the sum, not to one function.
   sum?: boolean;
   // The commit chosen for comparison, as an index into data; marked until it is released.
@@ -98,18 +100,18 @@ function pointDot(s: MetricSeries, markers: boolean, radius: number) {
 }
 
 // A short description of each series for screen readers, since the chart itself is an image.
-function textAlternative(data: SeriesRow[], s: MetricSeries, unit: Unit, settings: NumberSettings, bases?: Record<string, RelativeBase>, markers?: boolean, sum?: boolean, hidden = false): string {
+function textAlternative(data: SeriesRow[], s: MetricSeries, unit: Unit, settings: NumberSettings, bases?: Record<string, RelativeBase>, markers?: boolean, sum?: boolean, hidden = false, regressionLimitPct = REGRESSION_LIMIT_PCT): string {
   if (hidden) return `${s.name}: hidden from the chart.`;
-  return `${describe(data, s, unit, settings, bases)}${markers ? regressionText(data, s, sum) : ''}`;
+  return `${describe(data, s, unit, settings, bases)}${markers ? regressionText(data, s, sum, regressionLimitPct) : ''}`;
 }
 
-function regressionText(data: SeriesRow[], s: MetricSeries, sum?: boolean): string {
+function regressionText(data: SeriesRow[], s: MetricSeries, sum?: boolean, limitPct = REGRESSION_LIMIT_PCT): string {
   const rises = data.flatMap(row => {
     const rise = riseOf(row, s.key);
     return rise === null ? [] : [`${row.commit} ${percent(rise)}`];
   });
   if (rises.length === 0) return '';
-  return ` Rose by more than ${REGRESSION_LIMIT_PCT}% since the previous measurement${sum ? ' (the sum over all functions)' : ''}: ${rises.join(', ')}.`;
+  return ` Rose by more than ${limitPct}% since the previous measurement${sum ? ' (the sum over all functions)' : ''}: ${rises.join(', ')}.`;
 }
 
 function describe(data: SeriesRow[], s: MetricSeries, unit: Unit, settings: NumberSettings, bases?: Record<string, RelativeBase>): string {
@@ -125,7 +127,7 @@ function describe(data: SeriesRow[], s: MetricSeries, unit: Unit, settings: Numb
   return `${s.name}: ${exactNumber(first[s.key] as number, unit, settings.locale)} at ${first.commit}, ${exactNumber(last[s.key] as number, unit, settings.locale)} at ${last.commit}.`;
 }
 
-function MetricChart({ title, unit, data, series, bases, fitAxis, pinnedIndex, onHover, onPin, mode, chartId, onModeChange, markers = false, sum = false, times, commitNotes }: MetricChartProps) {
+function MetricChart({ title, unit, data, series, bases, fitAxis, pinnedIndex, onHover, onPin, mode, chartId, onModeChange, markers = false, sum = false, times, commitNotes, regressionLimitPct = REGRESSION_LIMIT_PCT }: MetricChartProps) {
   const settings = useContext(NumberSettingsContext);
   // The chart's units are the metrics' own: instructions, bytes or entries.
   const numberUnit = unit as Unit;
@@ -348,7 +350,7 @@ function MetricChart({ title, unit, data, series, bases, fitAxis, pinnedIndex, o
           )}
           {marked && (
             <p className="text-[10px] text-[#00ff9d]/70 uppercase mt-2">
-              ◆ A diamond marks a rise of more than {REGRESSION_LIMIT_PCT}% since the previous measurement.
+              ◆ A diamond marks a rise of more than {regressionLimitPct}% since the previous measurement.
               {sum && ' With all functions selected, a marker refers to the sum over all functions, not to one function.'}
             </p>
           )}
@@ -356,7 +358,7 @@ function MetricChart({ title, unit, data, series, bases, fitAxis, pinnedIndex, o
             <p key={note} className={`${large ? 'text-xs' : 'text-[10px]'} text-[#00ff9d]/70 uppercase mt-2`}>{note}</p>
           ))}
           <ul className="sr-only" aria-label={`${title} summary`}>
-            {series.map(s => <li key={s.key}>{textAlternative(data, s, numberUnit, settings, bases, markers, sum, hidden.has(s.key))}</li>)}
+            {series.map(s => <li key={s.key}>{textAlternative(data, s, numberUnit, settings, bases, markers, sum, hidden.has(s.key), regressionLimitPct)}</li>)}
           </ul>
         </>
       ) : (

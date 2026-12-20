@@ -5,6 +5,8 @@ import type { CapTrend, CreepTrend, Trend } from '../trends';
 import { METRIC_LABELS } from '../metrics';
 import { alertId, alertValue, canStoreMutes, loadMutes, muteStatus, saveMutes } from '../mutedAlerts';
 import type { MuteMode, Mutes } from '../mutedAlerts';
+import { DEFAULT_THRESHOLDS } from '../thresholds';
+import type { Thresholds } from '../thresholds';
 import CapProjectionChart from './CapProjectionChart';
 import { formatDecimal, METRIC_UNITS, numberFormatter } from '../numbers';
 import { NumberSettingsContext } from '../numberContext';
@@ -16,14 +18,15 @@ const oneDecimal = (n: number) => formatDecimal(n);
 const integer = new Intl.NumberFormat('en-US');
 
 function CapLine({ trend }: { trend: CapTrend }) {
+  const limitPct = trend.limitPct ?? CAP_WARNING_PCT;
   const latest = trend.recent[trend.recent.length - 1];
   return (
     <>
       <p>
         Share of network cap {oneDecimal(latest)}%:{' '}
         {trend.commitsToWarning === 0
-          ? `at or above ${CAP_WARNING_PCT}%`
-          : `projected to reach ${CAP_WARNING_PCT}% in about ${trend.commitsToWarning} commit${trend.commitsToWarning === 1 ? '' : 's'} (+${oneDecimal(trend.slope)} points per commit)`}
+          ? `at or above ${limitPct}%`
+          : `projected to reach ${limitPct}% in about ${trend.commitsToWarning} commit${trend.commitsToWarning === 1 ? '' : 's'} (+${oneDecimal(trend.slope)} points per commit)`}
       </p>
       <p className="text-[#00ff9d]/50">Last {trend.recent.length}: {trend.recent.map(p => `${oneDecimal(p)}%`).join(', ')}</p>
       <CapProjectionChart trend={trend} />
@@ -33,12 +36,13 @@ function CapLine({ trend }: { trend: CapTrend }) {
 
 function CreepLine({ trend }: { trend: CreepTrend }) {
   const settings = useContext(NumberSettingsContext);
+  const limitPct = trend.limitPct ?? CREEP_TOTAL_PCT;
   const format = numberFormatter(trend.values, METRIC_UNITS[trend.metric], settings);
   return (
     <>
       <p>
         {METRIC_LABELS[trend.metric]} rose in each of the last {trend.values.length - 1} measurements, +{oneDecimal(trend.totalPct)}% in total
-        {trend.largestStepPct <= CREEP_TOTAL_PCT && ` (no single step above ${CREEP_TOTAL_PCT}%)`}
+        {trend.largestStepPct <= limitPct && ` (no single step above ${limitPct}%)`}
       </p>
       <p className="text-[#00ff9d]/50">
         {trend.values.map((v, i) => (
@@ -75,11 +79,13 @@ interface TrendAlertsProps {
   onSelect: (name: string) => void;
   // The data source the alerts belong to; mutes are kept per source.
   sourceKey: string;
+  // The limits the reader chose; the constants above are the defaults.
+  thresholds?: Thresholds;
 }
 
 // Functions trending toward a network cap or creeping up over several commits, which the
 // single-commit regression card cannot see.
-function TrendAlerts({ trends, capRuleApplies, snapshotCount, onSelect, sourceKey }: TrendAlertsProps) {
+function TrendAlerts({ trends, capRuleApplies, snapshotCount, onSelect, sourceKey, thresholds = DEFAULT_THRESHOLDS }: TrendAlertsProps) {
   const [mutes, setMutes] = useState<Mutes>(() => loadMutes(sourceKey));
   const [showMuted, setShowMuted] = useState(false);
   const storable = canStoreMutes(sourceKey);
@@ -175,7 +181,7 @@ function TrendAlerts({ trends, capRuleApplies, snapshotCount, onSelect, sourceKe
         </div>
       )}
       <p className="text-[10px] text-[#00ff9d]/50 uppercase mt-4 leading-relaxed">
-        Rules: a line through the share of network cap over the last {CAP_WINDOW} measurements, alerting when it reaches {CAP_WARNING_PCT}% within {CAP_HORIZON_COMMITS} commits; creep is a metric that rose in each of the last {CREEP_RISES} measurements and by {CREEP_TOTAL_PCT}% or more in total.
+        Rules: a line through the share of network cap over the last {CAP_WINDOW} measurements, alerting when it reaches {thresholds.capWarningPct}% within {CAP_HORIZON_COMMITS} commits; creep is a metric that rose in each of the last {CREEP_RISES} measurements and by {thresholds.creepTotalPct}% or more in total.
         {hasComparison && !capRuleApplies && ` The cap rule needs ${CAP_WINDOW} measurements with a network-cap figure, which no function has here.`}
       </p>
       {hasComparison && (

@@ -20,6 +20,10 @@ import { EmptyScreen, ErrorScreen, LoadingScreen, RateLimitedScreen } from '../c
 import StatusCards from '../components/StatusCards';
 import TelemetryGuide from '../components/TelemetryGuide';
 import TrendAlerts from '../components/TrendAlerts';
+import JumpLog from '../components/JumpLog';
+import ThresholdSettings from '../components/ThresholdSettings';
+import { loadThresholds, saveThresholds } from '../thresholds';
+import type { Thresholds } from '../thresholds';
 import TopMovers from '../components/TopMovers';
 import FunctionChanges from '../components/FunctionChanges';
 import ReleaseSummary from '../components/ReleaseSummary';
@@ -127,10 +131,12 @@ interface HistoryViewProps {
   onSelectNetwork: (network: string) => void;
   // The data source as entered ('' is the sample data), for the data notes, details and downloads.
   source: string;
+  // The alert limits the reader chose (#117).
+  thresholds: Thresholds;
 }
 
 // The loaded history, which has at least one snapshot.
-function HistoryView({ history, fetchInfo, selection: requestedSelection, onSelectionChange, range, onRangeChange, relative, onRelativeChange, markers, onMarkersChange, timeAxis, onTimeAxisChange, axisModes, onAxisModesChange, sourceKey, selectedNetwork, onSelectNetwork, source }: HistoryViewProps) {
+function HistoryView({ history, fetchInfo, selection: requestedSelection, onSelectionChange, range, onRangeChange, relative, onRelativeChange, markers, onMarkersChange, timeAxis, onTimeAxisChange, axisModes, onAxisModesChange, sourceKey, selectedNetwork, onSelectNetwork, source, thresholds }: HistoryViewProps) {
   // Only recorded networks are offered: a snapshot without one (written before core recorded it)
   // does not split the history, and with two or more networks it is hidden, since it cannot be placed.
   const recorded = useMemo(() => history.snapshots.filter(s => s.network), [history.snapshots]);
@@ -204,14 +210,14 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
     const series = selection.map((name, i) => ({ key: functionKey(name), name, color: COMPARE_COLORS[i], dash: COMPARE_DASHES[i] }));
     return COMPARE_METRICS.map(m => {
       const keys = series.map(s => s.key);
-      const data = withRegressionMarks(comparisonRows(chartSnapshots, selection, m.key), keys);
+      const data = withRegressionMarks(comparisonRows(chartSnapshots, selection, m.key), keys, thresholds.regressionLimitPct);
       if (!relative) return { ...m, series, data, bases: undefined };
       const shown = toRelativePoints(data, keys);
       return { ...m, series, data: shown.points, bases: shown.bases };
     });
-  }, [chartSnapshots, selection, selectedFunction, relative]);
+  }, [chartSnapshots, selection, selectedFunction, relative, thresholds.regressionLimitPct]);
   // Rises are taken on absolute values, so the relative view carries them along unchanged.
-  const markedData = useMemo(() => withRegressionMarks(chartData, METRIC_KEYS), [chartData]);
+  const markedData = useMemo(() => withRegressionMarks(chartData, METRIC_KEYS, thresholds.regressionLimitPct), [chartData, thresholds.regressionLimitPct]);
   // Memory appears only when some snapshot has a usable value (see usableMemory).
   const showMemory = useMemo(() => hasUsableMemory(snapshots), [snapshots]);
   const memoryChart = useMemo(() => {
@@ -251,16 +257,16 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
     const latest = snapshots[snapshots.length - 1];
     return { source: sourceKey, commit: latest.commit_sha.substring(0, 7), generatedAt: latest.generated_at, network: latest.network };
   }, [snapshots, sourceKey]);
-  const trends = useMemo(() => findTrends(snapshots), [snapshots]);
+  const trends = useMemo(() => findTrends(snapshots, thresholds), [snapshots, thresholds]);
   const capRuleUsable = useMemo(() => capRuleApplies(snapshots), [snapshots]);
-  const regression = useMemo(() => detectRegressions(snapshots), [snapshots]);
+  const regression = useMemo(() => detectRegressions(snapshots, thresholds.regressionLimitPct), [snapshots, thresholds.regressionLimitPct]);
   // The largest rise, written as the tables write a change.
   const regressionDetail = useMemo(() => {
-    const worst = largestRegression(snapshots);
+    const worst = largestRegression(snapshots, thresholds.regressionLimitPct);
     if (!worst) return undefined;
     const text = formatChange(worst.metric, { delta: worst.after - worst.before, pct: worst.pct, base: worst.before }, 'both');
     return `Largest rise: ${worst.name}, ${METRIC_LABELS[worst.metric]} ${text}`;
-  }, [snapshots]);
+  }, [snapshots, thresholds.regressionLimitPct]);
 
   // Snapshot indexes into the whole history: the commit under the pointer on any chart, and the
   // one chosen for comparison, which stays marked and opens its details until it is released.
@@ -288,6 +294,16 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
     if (opener?.isConnected) opener.focus();
     else chartsRef.current?.focus();
   }, []);
+  // A jump entry opens that function's history at its commit: select the function, pin the
+  // commit, then scroll the history table into view once it has rendered.
+  const openJump = useCallback((name: string, commit: string) => {
+    onSelectionChange([name]);
+    const index = snapshots.findIndex(s => s.commit_sha.substring(0, 7) === commit);
+    if (index >= 0) openSnapshot(index);
+    window.setTimeout(() => {
+      document.getElementById(`function-history-${name}`)?.scrollIntoView({ block: 'start' });
+    }, 0);
+  }, [onSelectionChange, snapshots, openSnapshot]);
   // Charts count from the first visible snapshot.
   const start = visibleRange.startIndex;
   // On the time axis the chart rows are the shown snapshots in time order, without those that have
@@ -393,13 +409,16 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
         regression={regression}
         functionCount={allFunctions.length}
         regressionDetail={regressionDetail}
+        regressionLimitPct={thresholds.regressionLimitPct}
       />
 
-      <TrendAlerts key={sourceKey} trends={trends} capRuleApplies={capRuleUsable} snapshotCount={snapshots.length} onSelect={onSelect} sourceKey={sourceKey} />
+      <TrendAlerts key={sourceKey} trends={trends} capRuleApplies={capRuleUsable} snapshotCount={snapshots.length} onSelect={onSelect} sourceKey={sourceKey} thresholds={thresholds} />
 
       <TopMovers snapshots={snapshots} onSelect={onSelect} />
 
       <FunctionChanges snapshots={snapshots} onSelect={onSelect} />
+
+      <JumpLog snapshots={snapshots} limitPct={thresholds.regressionLimitPct} onOpen={openJump} />
 
       <CommitNotes commits={noteCommits} notes={notes} saved={notesSaved} onSetNote={setNote} onImport={importNotes} />
       {snapshots.length > 1 && <ReleaseSummary snapshots={snapshots} sourceKey={sourceKey} />}
@@ -616,7 +635,7 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
         {selectedFunction === null ? (
           comparison.map(c => (
             <ErrorBoundary key={c.key} level="section" sectionName={`${c.title} chart`} resetKey={history}>
-              <MetricChart title={c.title} unit={c.unit} data={c.data} series={c.series} bases={c.bases} fitAxis={zoomed} pinnedIndex={chartPinned} onHover={hoverChart} onPin={pinChart} chartId={c.key} mode={axisModes[c.key]} onModeChange={changeAxisMode} markers={markers} times={chartTimes} commitNotes={notes} />
+              <MetricChart title={c.title} unit={c.unit} data={c.data} series={c.series} bases={c.bases} fitAxis={zoomed} pinnedIndex={chartPinned} onHover={hoverChart} onPin={pinChart} chartId={c.key} mode={axisModes[c.key]} onModeChange={changeAxisMode} markers={markers} regressionLimitPct={thresholds.regressionLimitPct} times={chartTimes} commitNotes={notes} />
             </ErrorBoundary>
           ))
         ) : stacked ? (
@@ -645,6 +664,7 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
               chartId="cpu_instructions"
               mode={axisModes.cpu_instructions}
               onModeChange={changeAxisMode}
+              regressionLimitPct={thresholds.regressionLimitPct}
             />
             </ErrorBoundary>
             <ErrorBoundary level="section" sectionName="Ledger bytes chart" resetKey={history}>
@@ -665,6 +685,7 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
               chartId="bytes"
               mode={axisModes.bytes}
               onModeChange={changeAxisMode}
+              regressionLimitPct={thresholds.regressionLimitPct}
             />
             </ErrorBoundary>
             <ErrorBoundary level="section" sectionName="Footprint entries chart" resetKey={history}>
@@ -685,6 +706,7 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
               chartId="entries"
               mode={axisModes.entries}
               onModeChange={changeAxisMode}
+              regressionLimitPct={thresholds.regressionLimitPct}
             />
             </ErrorBoundary>
           </>
@@ -756,6 +778,7 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
               startIndex={visibleRange.startIndex}
               endIndex={visibleRange.endIndex}
               onSelect={onSelect}
+              regressionLimitPct={thresholds.regressionLimitPct}
             />
           </ErrorBoundary>
         )}
@@ -776,6 +799,12 @@ function Dashboard() {
   const [relative, setRelative] = useState(false);
   const [timeAxis, setTimeAxis] = useState(false);
   const [markers, setMarkers] = useState(true);
+  // Alert limits, kept in this browser (#117).
+  const [thresholds, setThresholds] = useState<Thresholds>(() => loadThresholds());
+  const changeThresholds = useCallback((next: Thresholds) => {
+    setThresholds(next);
+    saveThresholds(next);
+  }, []);
   // Local time or UTC, readable or sortable: kept in this browser.
   const [timeSettings, setTimeSettings] = useState<TimeSettings>(() => loadTimeSettings());
   // Built on the latest choice, so two quick clicks both count.
@@ -867,14 +896,14 @@ function Dashboard() {
           : snapshotNetwork(recorded[recorded.length - 1] ?? all[all.length - 1]);
         const snapshots = groups.length > 1 ? all.filter(sn => sn.network === active) : all;
         if (snapshots.length < 2) return 'one-snapshot';
-        return detectRegressions(snapshots).hasRegression ? 'regression' : 'clear';
+        return detectRegressions(snapshots, thresholds.regressionLimitPct).hasRegression ? 'regression' : 'clear';
       }
       case 'empty': return 'empty';
       case 'rate-limited': return 'rate-limited';
       case 'failed': return 'failed';
       case 'loading': return 'loading';
     }
-  }, [state, selectedNetwork]);
+  }, [state, selectedNetwork, thresholds.regressionLimitPct]);
   usePageTitle(pageState, source, selection, refresh?.status === 'refreshing');
 
   const content = (current: HistoryState) => {
@@ -903,6 +932,7 @@ function Dashboard() {
           onAxisModesChange={changeAxisModes}
           selectedNetwork={selectedNetwork}
           onSelectNetwork={setSelectedNetwork}
+          thresholds={thresholds}
         />
       );
     }
@@ -916,6 +946,7 @@ function Dashboard() {
       <TimeSettingsContext.Provider value={timeSettings}>
         <main className="max-w-7xl mx-auto space-y-8 relative z-10 font-mono">
           <TimeControls settings={timeSettings} onChange={changeTimeSettings} />
+          <ThresholdSettings thresholds={thresholds} onChange={changeThresholds} />
           {refresh?.status === 'failed' && <RefreshFailed refresh={refresh} />}
           {content(state)}
           {/* Its own source, state and error boundary, so a failure on one side leaves the other alone. */}
