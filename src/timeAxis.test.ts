@@ -37,6 +37,8 @@ describe('sortByTime', () => {
     expect(result.snapshots.map(x => x.id)).toEqual(['a', 'b', 'c']);
     expect(result.times).toEqual([at('2026-10-01T00:00:00Z'), at('2026-10-02T00:00:00Z'), at('2026-10-03T00:00:00Z')]);
     expect(result.skipped).toBe(2);
+    // Each row's position in the list given, so a chart row leads back to its snapshot.
+    expect(result.indexes).toEqual([2, 4, 0]);
   });
 
   it('keeps the order of snapshots with the same time', () => {
@@ -45,7 +47,7 @@ describe('sortByTime', () => {
   });
 
   it('handles an empty history', () => {
-    expect(sortByTime([])).toEqual({ snapshots: [], times: [], skipped: 0 });
+    expect(sortByTime([])).toEqual({ snapshots: [], times: [], indexes: [], skipped: 0 });
   });
 });
 

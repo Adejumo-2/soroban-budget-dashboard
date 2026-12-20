@@ -17,6 +17,8 @@ export interface TimedSnapshots<T> {
   // The snapshots with a valid time, oldest first (equal times keep their order).
   snapshots: T[];
   times: number[];
+  // Each snapshot's position in the list given, so a chart row can be traced back to it.
+  indexes: number[];
   // How many were left out for having no valid time.
   skipped: number;
 }
@@ -29,6 +31,7 @@ export function sortByTime<T extends { generated_at: string }>(snapshots: T[]): 
   return {
     snapshots: timed.map(entry => entry.snapshot),
     times: timed.map(entry => entry.time),
+    indexes: timed.map(entry => entry.index),
     skipped: snapshots.length - timed.length,
   };
 }
