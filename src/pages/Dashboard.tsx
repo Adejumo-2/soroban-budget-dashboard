@@ -42,6 +42,8 @@ import { clearRecentSources, forgetRecentSource, loadRecentSources, rememberRece
 import { CHART_GUIDE_URL } from '../docsLinks';
 import { notMeasured } from '../historyFile';
 import { useHistory } from '../useHistory';
+import { usePageTitle } from '../usePageTitle';
+import type { PageState } from '../pageTitle';
 import type { FetchInfo, HistoryState } from '../useHistory';
 import type { MetricSeries } from '../components/MetricChart';
 import type { ExportContext } from '../tableExport';
@@ -719,6 +721,30 @@ function Dashboard() {
   }, [functionNames, selection]);
   useShortcuts(shortcutsEnabled && !helpOpen, onShortcut);
   const clearRecent = useCallback(() => setRecentSources(clearRecentSources()), []);
+
+  // The tab's title and icon follow the source, the selection and the regression state, as the
+  // regression card reads it.
+  const pageState = useMemo((): PageState => {
+    switch (state.status) {
+      case 'ready': {
+        // The snapshots the card reads: with two or more recorded networks, only the chosen one's (#212).
+        const all = state.history.snapshots;
+        const recorded = all.filter(sn => sn.network);
+        const groups = summarizeNetworks(recorded);
+        const active = selectedNetwork !== null && groups.some(g => g.network === selectedNetwork)
+          ? selectedNetwork
+          : snapshotNetwork(recorded[recorded.length - 1] ?? all[all.length - 1]);
+        const snapshots = groups.length > 1 ? all.filter(sn => sn.network === active) : all;
+        if (snapshots.length < 2) return 'one-snapshot';
+        return detectRegressions(snapshots).hasRegression ? 'regression' : 'clear';
+      }
+      case 'empty': return 'empty';
+      case 'rate-limited': return 'rate-limited';
+      case 'failed': return 'failed';
+      case 'loading': return 'loading';
+    }
+  }, [state, selectedNetwork]);
+  usePageTitle(pageState, source, selection, refresh?.status === 'refreshing');
 
   const content = (current: HistoryState) => {
     switch (current.status) {
