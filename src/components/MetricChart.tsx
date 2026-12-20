@@ -1,8 +1,9 @@
-import { memo, useContext } from 'react';
+import { memo, useContext, useMemo } from 'react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, ReferenceLine } from 'recharts';
 import { REGRESSION_LIMIT_PCT, riseKey } from '../metrics';
 import { pointIndex, SYNC_ID } from '../chartSync';
 import type { RelativeBase, SeriesRow } from '../metrics';
+import { formatFull, formatTick, timeTicks, zoneLabel } from '../timeAxis';
 import { exactNumber, formatChange, shortNumber } from '../numbers';
 import type { NumberSettings, Unit } from '../numbers';
 import { NumberSettingsContext } from '../numberContext';
@@ -29,6 +30,9 @@ interface MetricChartProps {
   // Fit the vertical axis to the data instead of starting it at 0, for a section of the history.
   // It is the default only: a `mode` the reader chose wins. Neither applies to the relative view.
   fitAxis?: boolean;
+  // When set, the horizontal axis is time, not commits: the time of each row of data, in
+  // milliseconds, oldest first.
+  times?: number[];
   // Mark the points whose rise since the previous measurement is above the regression limit. The
   // rows must carry the rises (withRegressionMarks); without them nothing is marked.
   markers?: boolean;
@@ -114,10 +118,16 @@ function describe(data: SeriesRow[], s: MetricSeries, unit: Unit, settings: Numb
   return `${s.name}: ${exactNumber(first[s.key] as number, unit, settings.locale)} at ${first.commit}, ${exactNumber(last[s.key] as number, unit, settings.locale)} at ${last.commit}.`;
 }
 
-function MetricChart({ title, unit, data, series, bases, fitAxis, pinnedIndex, onHover, onPin, mode, chartId, onModeChange, markers = false, sum = false }: MetricChartProps) {
+function MetricChart({ title, unit, data, series, bases, fitAxis, pinnedIndex, onHover, onPin, mode, chartId, onModeChange, markers = false, sum = false, times }: MetricChartProps) {
   const settings = useContext(NumberSettingsContext);
   // The chart's units are the metrics' own: instructions, bytes or entries.
   const numberUnit = unit as Unit;
+  const timed = times !== undefined && times.length > 0;
+  // Time mode: each row carries its time, and the axis gets ticks on whole hours, days or months.
+  const rows = useMemo(() => (timed ? data.map((row, i) => ({ ...row, time: times[i] })) : data), [timed, data, times]);
+  const first = timed ? times[0] : 0;
+  const last = timed ? times[times.length - 1] : 0;
+  const ticks = useMemo(() => (timed ? timeTicks(first, last) : undefined), [timed, first, last]);
   const relative = bases !== undefined;
   const reported = relative
     ? series.some(s => bases[s.key]?.status !== 'unreported')
@@ -188,7 +198,7 @@ function MetricChart({ title, unit, data, series, bases, fitAxis, pinnedIndex, o
           <div className={large ? 'flex-1 min-h-[200px] w-full' : 'h-[300px] w-full'}>
             <ResponsiveContainer width="100%" height="100%">
               <LineChart
-                data={data}
+                data={rows}
                 margin={{ top: 10, right: 30, left: 20, bottom: 10 }}
                 syncId={SYNC_ID}
                 onMouseMove={state => onHover(pointIndex(state))}
@@ -201,7 +211,16 @@ function MetricChart({ title, unit, data, series, bases, fitAxis, pinnedIndex, o
               >
                 <CartesianGrid strokeDasharray="2 2" stroke="rgba(0,255,157,0.1)" vertical={false} />
                 <XAxis
-                  dataKey="commit"
+                  dataKey={timed ? 'time' : 'commit'}
+                  {...(timed
+                    ? {
+                        type: 'number' as const,
+                        scale: 'time' as const,
+                        domain: ['dataMin', 'dataMax'] as [string, string],
+                        ticks,
+                        tickFormatter: (value: number) => formatTick(value, last - first),
+                      }
+                    : {})}
                   stroke="#00ff9d"
                   tick={{ fill: '#00ff9d', fontSize: fontSize(large), fontFamily: 'monospace' }}
                   tickMargin={12}
@@ -239,6 +258,11 @@ function MetricChart({ title, unit, data, series, bases, fitAxis, pinnedIndex, o
                     if (rise === null) return text;
                     return `${text} ◆ ${percent(rise)} since the previous measurement${sum ? ' (sum of all functions)' : ''}`;
                   }}
+                  labelFormatter={(label, payload) => {
+                    if (!timed) return label;
+                    const commit = payload?.[0]?.payload?.commit;
+                    return `${formatFull(Number(label))}${commit ? ` · ${commit}` : ''}`;
+                  }}
                   cursor={{ stroke: 'rgba(0,255,157,0.5)', strokeWidth: 1, strokeDasharray: '4 4' }}
                   // Each chart keeps its tooltip inside its own box, so they never overlap or leave the screen.
                   allowEscapeViewBox={{ x: false, y: false }}
@@ -246,7 +270,7 @@ function MetricChart({ title, unit, data, series, bases, fitAxis, pinnedIndex, o
                 />
                 {pinnedIndex !== null && data[pinnedIndex] && (
                   // shortcut: positioned by commit label, so two snapshots with the same short SHA share a line; key by index if that shows up.
-                  <ReferenceLine x={data[pinnedIndex].commit} stroke="#ffffff" strokeWidth={2} ifOverflow="hidden" />
+                  <ReferenceLine x={timed ? times?.[pinnedIndex] : data[pinnedIndex].commit} stroke="#ffffff" strokeWidth={2} ifOverflow="hidden" />
                 )}
                 {relative && (
                   <ReferenceLine
@@ -279,6 +303,11 @@ function MetricChart({ title, unit, data, series, bases, fitAxis, pinnedIndex, o
               </LineChart>
             </ResponsiveContainer>
           </div>
+          {timed && (
+            <p className="text-[10px] text-[#00ff9d]/70 mt-2" role="note" aria-label="Time axis">
+              Times are in your time zone: {zoneLabel(first)}. From {formatFull(first)} to {formatFull(last)}.
+            </p>
+          )}
           {marked && (
             <p className="text-[10px] text-[#00ff9d]/70 uppercase mt-2">
               ◆ A diamond marks a rise of more than {REGRESSION_LIMIT_PCT}% since the previous measurement.

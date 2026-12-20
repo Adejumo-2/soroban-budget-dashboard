@@ -15,6 +15,7 @@ import FunctionPicker from '../components/FunctionPicker';
 import StackedChart from '../components/StackedChart';
 import { FunctionHistoryTable, FunctionsTable, SnapshotDetails } from '../components/FunctionTables';
 import HeatMap from '../components/HeatMap';
+import { sortByTime } from '../timeAxis';
 import { EmptyScreen, ErrorScreen, LoadingScreen, RateLimitedScreen } from '../components/StateScreens';
 import StatusCards from '../components/StatusCards';
 import TelemetryGuide from '../components/TelemetryGuide';
@@ -104,6 +105,9 @@ interface HistoryViewProps {
   // Charts show percent change since the first visible snapshot instead of absolute values.
   relative: boolean;
   onRelativeChange: (relative: boolean) => void;
+  // The charts' horizontal axis: real time instead of one step per commit.
+  timeAxis: boolean;
+  onTimeAxisChange: (timeAxis: boolean) => void;
   // Mark the points that rose above the regression limit on the charts.
   markers: boolean;
   onMarkersChange: (markers: boolean) => void;
@@ -119,7 +123,7 @@ interface HistoryViewProps {
 }
 
 // The loaded history, which has at least one snapshot.
-function HistoryView({ history, fetchInfo, selection: requestedSelection, onSelectionChange, range, onRangeChange, relative, onRelativeChange, markers, onMarkersChange, axisModes, onAxisModesChange, sourceKey, selectedNetwork, onSelectNetwork, source }: HistoryViewProps) {
+function HistoryView({ history, fetchInfo, selection: requestedSelection, onSelectionChange, range, onRangeChange, relative, onRelativeChange, markers, onMarkersChange, timeAxis, onTimeAxisChange, axisModes, onAxisModesChange, sourceKey, selectedNetwork, onSelectNetwork, source }: HistoryViewProps) {
   // Only recorded networks are offered: a snapshot without one (written before core recorded it)
   // does not split the history, and with two or more networks it is hidden, since it cannot be placed.
   const recorded = useMemo(() => history.snapshots.filter(s => s.network), [history.snapshots]);
@@ -167,21 +171,28 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
     () => Array.from(new Set(snapshots.flatMap(s => s.functions.map(f => f.name)))),
     [snapshots]
   );
+  // The time axis leaves out snapshots without a valid time and puts the rest in time order. The
+  // by-function (stacked) view is bars per commit and stays on commits. With no valid time at all,
+  // the charts stay on commits and say so.
+  const timed = useMemo(() => sortByTime(visibleSnapshots), [visibleSnapshots]);
+  const timeActive = timeAxis && !stacked && timed.snapshots.length > 0;
+  const chartSnapshots = timeActive ? timed.snapshots : visibleSnapshots;
+  const chartTimes = timeActive ? timed.times : undefined;
   const chartData = useMemo(
-    () => (selectedFunction !== null ? toChartPoints(visibleSnapshots, selectedFunction) : []),
-    [visibleSnapshots, selectedFunction]
+    () => (selectedFunction !== null ? toChartPoints(chartSnapshots, selectedFunction) : []),
+    [chartSnapshots, selectedFunction]
   );
   const comparison = useMemo(() => {
     if (selectedFunction !== null) return [];
     const series = selection.map((name, i) => ({ key: functionKey(name), name, color: COMPARE_COLORS[i], dash: COMPARE_DASHES[i] }));
     return COMPARE_METRICS.map(m => {
       const keys = series.map(s => s.key);
-      const data = withRegressionMarks(comparisonRows(visibleSnapshots, selection, m.key), keys);
+      const data = withRegressionMarks(comparisonRows(chartSnapshots, selection, m.key), keys);
       if (!relative) return { ...m, series, data, bases: undefined };
       const shown = toRelativePoints(data, keys);
       return { ...m, series, data: shown.points, bases: shown.bases };
     });
-  }, [visibleSnapshots, selection, selectedFunction, relative]);
+  }, [chartSnapshots, selection, selectedFunction, relative]);
   // Rises are taken on absolute values, so the relative view carries them along unchanged.
   const markedData = useMemo(() => withRegressionMarks(chartData, METRIC_KEYS), [chartData]);
   // Memory appears only when some snapshot has a usable value (see usableMemory).
@@ -190,16 +201,16 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
     if (!showMemory) return null;
     if (selectedFunction === null) {
       const series = selection.map((name, i) => ({ key: functionKey(name), name, color: COMPARE_COLORS[i], dash: COMPARE_DASHES[i] }));
-      const data = memoryRows(visibleSnapshots, selection);
+      const data = memoryRows(chartSnapshots, selection);
       if (!relative) return { series, data, bases: undefined };
       const shown = toRelativePoints(data, series.map(s => s.key));
       return { series, data: shown.points, bases: shown.bases };
     }
-    const data = memoryRows(visibleSnapshots, selectedFunction);
+    const data = memoryRows(chartSnapshots, selectedFunction);
     if (!relative) return { series: MEMORY_SERIES, data, bases: undefined };
     const shown = toRelativePoints(data, [MEMORY_KEY]);
     return { series: MEMORY_SERIES, data: shown.points, bases: shown.bases };
-  }, [showMemory, visibleSnapshots, selection, selectedFunction, relative]);
+  }, [showMemory, chartSnapshots, selection, selectedFunction, relative]);
   const relativeData = useMemo(() => (relative ? toRelativePoints(markedData, METRIC_KEYS) : null), [relative, markedData]);
   const shownData = relativeData ? relativeData.points : markedData;
   const bases = relativeData?.bases;
@@ -247,12 +258,26 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
   }, []);
   // Charts count from the first visible snapshot.
   const start = visibleRange.startIndex;
+  // On the time axis the chart rows are the shown snapshots in time order, without those that have
+  // no time; chartIndexes gives each row's position among the shown snapshots.
+  const chartIndexes = timeActive ? timed.indexes : null;
   const hoverChart = useCallback(
-    (index: number | null) => setHovered(index === null ? null : { history, index: start + index }),
-    [history, start]
+    (row: number | null) => {
+      const index = row === null || chartIndexes === null ? row : chartIndexes[row] ?? null;
+      setHovered(index === null ? null : { history, index: start + index });
+    },
+    [history, start, chartIndexes]
   );
-  const pinChart = useCallback((index: number) => openSnapshot(start + index), [openSnapshot, start]);
-  const chartPinned = pinnedIndex !== null && pinnedIndex >= start && pinnedIndex <= visibleRange.endIndex ? pinnedIndex - start : null;
+  const pinChart = useCallback(
+    (row: number) => {
+      const index = chartIndexes === null ? row : chartIndexes[row];
+      if (index !== undefined) openSnapshot(start + index);
+    },
+    [openSnapshot, start, chartIndexes]
+  );
+  const shownPinned = pinnedIndex !== null && pinnedIndex >= start && pinnedIndex <= visibleRange.endIndex ? pinnedIndex - start : null;
+  const pinnedRow = shownPinned === null || chartIndexes === null ? shownPinned : chartIndexes.indexOf(shownPinned);
+  const chartPinned = pinnedRow === null || pinnedRow < 0 ? null : pinnedRow;
   const pinnedDetail = useMemo(
     () => (pinnedIndex !== null ? snapshotDetail(snapshots, pinnedIndex) : null),
     [snapshots, pinnedIndex]
@@ -446,7 +471,9 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
         )}
 
         {stacked ? (
-          <p className="px-6 pt-6 text-[10px] text-[#00ff9d]/60 uppercase">The by-function view shows absolute values only.</p>
+          <p className="px-6 pt-6 text-[10px] text-[#00ff9d]/60 uppercase">
+            The by-function view shows absolute values only{timeAxis ? ', and always by commit' : ''}.
+          </p>
         ) : (
           <>
             <div data-print="hide" className="px-6 pt-6 flex flex-wrap items-center gap-3" role="group" aria-label="Chart values">
@@ -477,6 +504,29 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
                 </div>
               )}
             </div>
+            <div className="px-6 pt-4 flex items-center gap-3" role="group" aria-label="Horizontal axis">
+              <span className="text-xs text-[#00ff9d] font-bold uppercase tracking-widest">AXIS:</span>
+              {[{ value: false, label: 'Commits' }, { value: true, label: 'Time' }].map(option => (
+                <button
+                  key={option.label}
+                  type="button"
+                  aria-pressed={timeAxis === option.value}
+                  onClick={() => onTimeAxisChange(option.value)}
+                  className={`glass-button px-3 py-2 text-xs uppercase ${timeAxis === option.value ? 'bg-[#00ff9d]/20 underline' : 'opacity-70'}`}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+            {timeAxis && timed.skipped > 0 && (
+              <p role="note" aria-label="Snapshots left out" className="px-6 pt-2 text-[10px] text-[#ff0080] uppercase">
+                {timed.snapshots.length === 0
+                  ? visibleSnapshots.length === 1
+                    ? 'The visible snapshot has no valid time, so the charts stay on commits.'
+                    : `None of the ${visibleSnapshots.length} visible snapshots have a valid time, so the charts stay on commits.`
+                  : `${timed.skipped} of ${visibleSnapshots.length} visible snapshots ${timed.skipped === 1 ? 'has' : 'have'} no valid time and ${timed.skipped === 1 ? 'is' : 'are'} left out of the time axis.`}
+              </p>
+            )}
             {relative && (
               <p className="px-6 pt-2 text-[10px] text-[#00ff9d]/60 uppercase">
                 Percent change since the first visible snapshot. A series that is unknown or 0 there starts from its first known non-zero value.
@@ -496,7 +546,7 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
         {selectedFunction === null ? (
           comparison.map(c => (
             <ErrorBoundary key={c.key} level="section" sectionName={`${c.title} chart`} resetKey={history}>
-              <MetricChart title={c.title} unit={c.unit} data={c.data} series={c.series} bases={c.bases} fitAxis={zoomed} pinnedIndex={chartPinned} onHover={hoverChart} onPin={pinChart} chartId={c.key} mode={axisModes[c.key]} onModeChange={changeAxisMode} markers={markers} />
+              <MetricChart title={c.title} unit={c.unit} data={c.data} series={c.series} bases={c.bases} fitAxis={zoomed} pinnedIndex={chartPinned} onHover={hoverChart} onPin={pinChart} chartId={c.key} mode={axisModes[c.key]} onModeChange={changeAxisMode} markers={markers} times={chartTimes} />
             </ErrorBoundary>
           ))
         ) : stacked ? (
@@ -515,6 +565,7 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
               series={CPU_SERIES}
               bases={bases}
               fitAxis={zoomed}
+              times={chartTimes}
               markers={markers}
               sum={selectedFunction === 'all'}
               pinnedIndex={chartPinned}
@@ -533,6 +584,7 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
               series={BYTES_SERIES}
               bases={bases}
               fitAxis={zoomed}
+              times={chartTimes}
               markers={markers}
               sum={selectedFunction === 'all'}
               pinnedIndex={chartPinned}
@@ -551,6 +603,7 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
               series={ENTRIES_SERIES}
               bases={bases}
               fitAxis={zoomed}
+              times={chartTimes}
               markers={markers}
               sum={selectedFunction === 'all'}
               pinnedIndex={chartPinned}
@@ -577,6 +630,7 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
               onHover={hoverChart}
               onPin={pinChart}
               chartId="memory"
+              times={chartTimes}
               mode={axisModes.memory}
               onModeChange={changeAxisMode}
             />
@@ -644,6 +698,7 @@ function Dashboard() {
   const [range, setRange] = useState<{ history: SnapshotHistory; section: IndexRange | null } | null>(null);
   // Kept across functions and sources.
   const [relative, setRelative] = useState(false);
+  const [timeAxis, setTimeAxis] = useState(false);
   const [markers, setMarkers] = useState(true);
   // Local time or UTC, readable or sortable: kept in this browser.
   const [timeSettings, setTimeSettings] = useState<TimeSettings>(() => loadTimeSettings());
@@ -764,6 +819,8 @@ function Dashboard() {
           onRangeChange={changeRange}
           relative={relative}
           onRelativeChange={setRelative}
+          timeAxis={timeAxis}
+          onTimeAxisChange={setTimeAxis}
           markers={markers}
           onMarkersChange={setMarkers}
           axisModes={axisModes}
