@@ -1,15 +1,14 @@
-/// <reference types="node" />
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
+import vercel from '../vercel.json';
 
-const vercel = JSON.parse(
-  readFileSync(new URL('../vercel.json', import.meta.url), 'utf8'),
-) as { headers: { source: string; headers: { key: string; value: string }[] }[] };
-
-function headersFromVercel(): Record<string, string> {
-  return Object.fromEntries(
-    vercel.headers.flatMap(rule => rule.headers.map(header => [header.key, header.value])),
-  );
+// The headers Vercel sends for a path: those of every rule whose source matches it.
+function headersFor(path: string): Record<string, string> {
+  const headers: Record<string, string> = {};
+  for (const rule of vercel.headers) {
+    if (!new RegExp(`^${rule.source}$`).test(path)) continue;
+    for (const header of rule.headers) headers[header.key] = header.value;
+  }
+  return headers;
 }
 
 function cspDirectives(value: string): Map<string, string[]> {
@@ -23,10 +22,27 @@ function cspDirectives(value: string): Map<string, string[]> {
 
 // The policy must keep the protections the site relies on, and must not be weakened.
 describe('security headers in vercel.json', () => {
-  const headers = headersFromVercel();
+  const headers = headersFor('/');
 
-  it('applies its headers to every path', () => {
-    expect(vercel.headers.map(rule => rule.source)).toEqual(['/(.*)']);
+  it('applies the main headers to every path but the embeddable chart page', () => {
+    expect(vercel.headers.map(rule => rule.source)).toEqual(['/((?!embed\\.html).*)', '/embed.html']);
+    for (const path of ['/', '/index.html', '/assets/main.js', '/embed', '/embedded', '/embeds/x']) {
+      expect(headersFor(path)).toEqual(headers);
+    }
+  });
+
+  it('lets only embed.html be framed, with the same policy otherwise', () => {
+    const embed = headersFor('/embed.html');
+    expect(embed['X-Frame-Options']).toBeUndefined();
+    const embedCsp = cspDirectives(embed['Content-Security-Policy'] ?? '');
+    const mainCsp = cspDirectives(headers['Content-Security-Policy'] ?? '');
+    expect(embedCsp.get('frame-ancestors')).toEqual(['*']);
+    embedCsp.delete('frame-ancestors');
+    mainCsp.delete('frame-ancestors');
+    expect(embedCsp).toEqual(mainCsp);
+    for (const key of ['X-Content-Type-Options', 'Referrer-Policy', 'Permissions-Policy']) {
+      expect(embed[key]).toBe(headers[key]);
+    }
   });
 
   it('sends X-Frame-Options, nosniff, the referrer policy and the permissions policy', () => {

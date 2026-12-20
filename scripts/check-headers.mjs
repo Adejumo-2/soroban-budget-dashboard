@@ -13,8 +13,19 @@ import { resolve } from 'node:path';
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const dist = resolve(root, 'dist');
 const vercel = JSON.parse(readFileSync(resolve(root, 'vercel.json'), 'utf8'));
-const wantHeaders = vercel.headers.flatMap(rule => rule.headers);
-const csp = wantHeaders.find(header => header.key === 'Content-Security-Policy')?.value ?? '';
+// As on Vercel, a path gets the headers of every rule whose source matches it (a later rule
+// replaces an earlier header with the same name).
+const rules = vercel.headers.map(rule => ({ pattern: new RegExp(`^${rule.source}$`), headers: rule.headers }));
+const allKeys = [...new Set(vercel.headers.flatMap(rule => rule.headers.map(header => header.key)))];
+function headersFor(path) {
+  const headers = new Map();
+  for (const rule of rules) {
+    if (!rule.pattern.test(path)) continue;
+    for (const { key, value } of rule.headers) headers.set(key, value);
+  }
+  return headers;
+}
+const csp = headersFor('/').get('Content-Security-Policy') ?? '';
 const PORT = 4180;
 const base = `http://localhost:${PORT}/`;
 const failures = [];
@@ -80,7 +91,9 @@ async function checkResponse(path, { type, contains } = {}) {
     fail(`${path}: content-type ${response.headers.get('content-type')}, expected ${type}`);
   }
   if (contains && !body.includes(contains)) fail(`${path}: body does not contain ${JSON.stringify(contains)}`);
-  for (const { key, value } of wantHeaders) {
+  const want = headersFor(new URL(path, base).pathname);
+  for (const key of allKeys) {
+    const value = want.get(key) ?? null;
     if (response.headers.get(key) !== value) {
       fail(`${path}: ${key} is ${JSON.stringify(response.headers.get(key))}, expected ${JSON.stringify(value)}`);
     }
@@ -181,6 +194,15 @@ try {
     } else {
       await checkResponse(attrs.href);
     }
+  }
+
+  // The read-only chart page may be framed, and nothing else may (#196).
+  const embedHtml = await checkResponse('/embed.html', { type: /^text\/html/ });
+  const embedScript = checkHtml(embedHtml);
+  if (!embedScript) fail('/embed.html: no script tag');
+  else await checkResponse(embedScript, { type: /^(text|application)\/javascript/ });
+  for (const path of ['/', '/embed', '/embedded']) {
+    if (!/frame-ancestors 'none'/.test(headersFor(path).get('Content-Security-Policy') ?? '')) fail(`${path} may be framed`);
   }
 
   const schemaBody = await checkResponse('/history.schema.json', { type: /^application\/json/ });

@@ -1,14 +1,11 @@
-/// <reference types="node" />
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
+import schemaText from '../public/history.schema.json?raw';
 import { parseHistory } from './api';
 import snapshotTestnet from './testdata/snapshot_testnet.json';
 import counterV1 from './testdata/counter_snapshot_v1.json';
 import counterV2 from './testdata/counter_snapshot_v2.json';
 
-const schema = JSON.parse(
-  readFileSync(new URL('../public/history.schema.json', import.meta.url), 'utf8'),
-) as Record<string, unknown>;
+const schema = JSON.parse(schemaText) as Record<string, unknown>;
 
 // The subset of JSON Schema the published history schema uses.
 function resolveRef(ref: string): Record<string, unknown> {
