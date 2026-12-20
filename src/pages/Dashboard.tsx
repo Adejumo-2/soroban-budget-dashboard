@@ -1,7 +1,7 @@
 import { useState, useMemo, useCallback, useContext, useRef } from 'react';
 import { ChevronDown, Zap, Clock, FlaskConical, ScanSearch } from 'lucide-react';
 import type { SnapshotHistory } from '../api';
-import { comparisonRows, functionHistory, functionKey, functionSummaries, detectRegressions, hasUsableMemory, MAX_COMPARED, MEMORY_KEY, memoryRows, METRIC_KEYS, snapshotDetail, snapshotNetwork, summarizeNetworks, toChartPoints, toRelativePoints } from '../metrics';
+import { comparisonRows, functionHistory, functionKey, functionSummaries, detectRegressions, hasUsableMemory, MAX_COMPARED, MEMORY_KEY, memoryRows, METRIC_KEYS, snapshotDetail, snapshotNetwork, summarizeNetworks, toChartPoints, toRelativePoints, withRegressionMarks } from '../metrics';
 import type { ChartPoint, MetricKey } from '../metrics';
 import Header from '../components/Header';
 import DownloadHistory from '../components/DownloadHistory';
@@ -98,6 +98,9 @@ interface HistoryViewProps {
   // Charts show percent change since the first visible snapshot instead of absolute values.
   relative: boolean;
   onRelativeChange: (relative: boolean) => void;
+  // Mark the points that rose above the regression limit on the charts.
+  markers: boolean;
+  onMarkersChange: (markers: boolean) => void;
   // The vertical axis the reader chose, by chart; a chart with no choice uses its default.
   axisModes: AxisModes;
   onAxisModesChange: (chartIds: string[], mode: AxisMode) => void;
@@ -110,7 +113,7 @@ interface HistoryViewProps {
 }
 
 // The loaded history, which has at least one snapshot.
-function HistoryView({ history, fetchInfo, selection: requestedSelection, onSelectionChange, range, onRangeChange, relative, onRelativeChange, axisModes, onAxisModesChange, sourceKey, selectedNetwork, onSelectNetwork, source }: HistoryViewProps) {
+function HistoryView({ history, fetchInfo, selection: requestedSelection, onSelectionChange, range, onRangeChange, relative, onRelativeChange, markers, onMarkersChange, axisModes, onAxisModesChange, sourceKey, selectedNetwork, onSelectNetwork, source }: HistoryViewProps) {
   // Only recorded networks are offered: a snapshot without one (written before core recorded it)
   // does not split the history, and with two or more networks it is hidden, since it cannot be placed.
   const recorded = useMemo(() => history.snapshots.filter(s => s.network), [history.snapshots]);
@@ -166,12 +169,15 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
     if (selectedFunction !== null) return [];
     const series = selection.map((name, i) => ({ key: functionKey(name), name, color: COMPARE_COLORS[i], dash: COMPARE_DASHES[i] }));
     return COMPARE_METRICS.map(m => {
-      const data = comparisonRows(visibleSnapshots, selection, m.key);
+      const keys = series.map(s => s.key);
+      const data = withRegressionMarks(comparisonRows(visibleSnapshots, selection, m.key), keys);
       if (!relative) return { ...m, series, data, bases: undefined };
-      const shown = toRelativePoints(data, series.map(s => s.key));
+      const shown = toRelativePoints(data, keys);
       return { ...m, series, data: shown.points, bases: shown.bases };
     });
   }, [visibleSnapshots, selection, selectedFunction, relative]);
+  // Rises are taken on absolute values, so the relative view carries them along unchanged.
+  const markedData = useMemo(() => withRegressionMarks(chartData, METRIC_KEYS), [chartData]);
   // Memory appears only when some snapshot has a usable value (see usableMemory).
   const showMemory = useMemo(() => hasUsableMemory(snapshots), [snapshots]);
   const memoryChart = useMemo(() => {
@@ -188,8 +194,8 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
     const shown = toRelativePoints(data, [MEMORY_KEY]);
     return { series: MEMORY_SERIES, data: shown.points, bases: shown.bases };
   }, [showMemory, visibleSnapshots, selection, selectedFunction, relative]);
-  const relativeData = useMemo(() => (relative ? toRelativePoints(chartData, METRIC_KEYS) : null), [relative, chartData]);
-  const shownData = relativeData ? relativeData.points : chartData;
+  const relativeData = useMemo(() => (relative ? toRelativePoints(markedData, METRIC_KEYS) : null), [relative, markedData]);
+  const shownData = relativeData ? relativeData.points : markedData;
   const bases = relativeData?.bases;
   const summaries = useMemo(() => functionSummaries(snapshots), [snapshots]);
   const functionNames = useMemo(() => summaries.map(s => s.name), [summaries]);
@@ -448,6 +454,14 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
                   {option.label}
                 </button>
               ))}
+              <button
+                type="button"
+                aria-pressed={markers}
+                onClick={() => onMarkersChange(!markers)}
+                className={`glass-button px-3 py-2 text-xs uppercase ${markers ? 'bg-[#00ff9d]/20 underline' : 'opacity-70'}`}
+              >
+                Regression markers
+              </button>
               {!relative && (
                 <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
                   <span className="text-xs text-[#00ff9d] font-bold uppercase tracking-widest">Vertical axis, all charts:</span>
@@ -474,7 +488,7 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
         {selectedFunction === null ? (
           comparison.map(c => (
             <ErrorBoundary key={c.key} level="section" sectionName={`${c.title} chart`} resetKey={history}>
-              <MetricChart title={c.title} unit={c.unit} data={c.data} series={c.series} bases={c.bases} fitAxis={zoomed} pinnedIndex={chartPinned} onHover={hoverChart} onPin={pinChart} chartId={c.key} mode={axisModes[c.key]} onModeChange={changeAxisMode} />
+              <MetricChart title={c.title} unit={c.unit} data={c.data} series={c.series} bases={c.bases} fitAxis={zoomed} pinnedIndex={chartPinned} onHover={hoverChart} onPin={pinChart} chartId={c.key} mode={axisModes[c.key]} onModeChange={changeAxisMode} markers={markers} />
             </ErrorBoundary>
           ))
         ) : stacked ? (
@@ -493,6 +507,8 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
               series={CPU_SERIES}
               bases={bases}
               fitAxis={zoomed}
+              markers={markers}
+              sum={selectedFunction === 'all'}
               pinnedIndex={chartPinned}
               onHover={hoverChart}
               onPin={pinChart}
@@ -509,6 +525,8 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
               series={BYTES_SERIES}
               bases={bases}
               fitAxis={zoomed}
+              markers={markers}
+              sum={selectedFunction === 'all'}
               pinnedIndex={chartPinned}
               onHover={hoverChart}
               onPin={pinChart}
@@ -525,6 +543,8 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
               series={ENTRIES_SERIES}
               bases={bases}
               fitAxis={zoomed}
+              markers={markers}
+              sum={selectedFunction === 'all'}
               pinnedIndex={chartPinned}
               onHover={hoverChart}
               onPin={pinChart}
@@ -616,6 +636,7 @@ function Dashboard() {
   const [range, setRange] = useState<{ history: SnapshotHistory; section: IndexRange | null } | null>(null);
   // Kept across functions and sources.
   const [relative, setRelative] = useState(false);
+  const [markers, setMarkers] = useState(true);
   // Local time or UTC, readable or sortable: kept in this browser.
   const [timeSettings, setTimeSettings] = useState<TimeSettings>(() => loadTimeSettings());
   // Built on the latest choice, so two quick clicks both count.
@@ -683,6 +704,8 @@ function Dashboard() {
           onRangeChange={changeRange}
           relative={relative}
           onRelativeChange={setRelative}
+          markers={markers}
+          onMarkersChange={setMarkers}
           axisModes={axisModes}
           onAxisModesChange={changeAxisModes}
           selectedNetwork={selectedNetwork}
