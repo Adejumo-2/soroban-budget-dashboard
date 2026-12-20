@@ -1,8 +1,11 @@
 import { useState, useMemo, useCallback } from 'react';
 import { Zap, Clock, FlaskConical } from 'lucide-react';
 import type { SnapshotHistory } from '../api';
-import { comparisonRows, functionHistory, functionKey, functionSummaries, hasCpuRegression, MAX_COMPARED, METRIC_KEYS, toChartPoints, toRelativePoints } from '../metrics';
-import type { MetricKey } from '../metrics';
+import { githubRepoFromUrl } from '../api';
+import { comparisonRows, cpuRegressions, functionHistory, functionKey, functionSummaries, MAX_COMPARED, METRIC_KEYS, metricValue, toChartPoints, toRelativePoints } from '../metrics';
+import type { MetricKey, SeriesRow } from '../metrics';
+import { buildChartCsv, chartCsvFilename, CSV_METRIC_COLUMNS, CSV_METRIC_UNITS, triggerDownload } from '../export';
+import type { CsvColumn } from '../export';
 import Header from '../components/Header';
 import ErrorBoundary from '../components/ErrorBoundary';
 import HistoryRange from '../components/HistoryRange';
@@ -61,10 +64,12 @@ interface HistoryViewProps {
   relative: boolean;
   onRelativeChange: (relative: boolean) => void;
   sourceKey: string;
+  // The applied data-source URL, empty for the built-in sample data.
+  sourceUrl: string;
 }
 
 // The loaded history, which has at least one snapshot.
-function HistoryView({ history, fetchInfo, isSample, selection, onSelectionChange, range, onRangeChange, relative, onRelativeChange, sourceKey }: HistoryViewProps) {
+function HistoryView({ history, fetchInfo, isSample, selection, onSelectionChange, range, onRangeChange, relative, onRelativeChange, sourceKey, sourceUrl }: HistoryViewProps) {
   const { snapshots } = history;
   // A range from another history may not fit this one.
   const visibleRange = useMemo<IndexRange>(
@@ -113,7 +118,37 @@ function HistoryView({ history, fetchInfo, isSample, selection, onSelectionChang
   );
   const trends = useMemo(() => findTrends(snapshots), [snapshots]);
   const capRuleUsable = useMemo(() => capRuleApplies(snapshots), [snapshots]);
-  const hasRegression = useMemo(() => hasCpuRegression(snapshots), [snapshots]);
+  const regressions = useMemo(() => cpuRegressions(snapshots), [snapshots]);
+  const hasRegression = regressions.length > 0;
+  const repo = useMemo(() => githubRepoFromUrl(sourceUrl), [sourceUrl]);
+
+  // The CSV holds the absolute values of the charted snapshots for the current selection:
+  // one column per metric, or per function and metric when functions are compared.
+  const csvColumns = useMemo<CsvColumn[]>(() => {
+    if (selectedFunction !== null) return CSV_METRIC_COLUMNS;
+    return COMPARE_METRICS.flatMap(m =>
+      selection.map(name => ({
+        key: `${functionKey(name)}::${m.key}`,
+        header: `${name} ${m.key} (${CSV_METRIC_UNITS[m.key]})`,
+      })));
+  }, [selectedFunction, selection]);
+  const csvPoints = useMemo<SeriesRow[]>(() => {
+    if (selectedFunction !== null) return chartData;
+    return visibleSnapshots.map(snapshot => {
+      const row: SeriesRow = { commit: snapshot.commit_sha.substring(0, 7) };
+      for (const name of selection) {
+        for (const m of COMPARE_METRICS) {
+          row[`${functionKey(name)}::${m.key}`] = metricValue(snapshot, name, m.key);
+        }
+      }
+      return row;
+    });
+  }, [selectedFunction, chartData, visibleSnapshots, selection]);
+  const downloadCsv = () => {
+    const csvSelection = selectedFunction === 'all' ? [] : selectedFunction === null ? selection : [selectedFunction];
+    const csv = buildChartCsv(csvPoints, csvColumns);
+    triggerDownload(chartCsvFilename(sourceUrl, csvSelection), new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  };
 
   const onSelect = useCallback((name: string) => onSelectionChange(name === 'all' ? [] : [name]), [onSelectionChange]);
   const showAllFunctions = useCallback(() => onSelectionChange([]), [onSelectionChange]);
@@ -150,6 +185,8 @@ function HistoryView({ history, fetchInfo, isSample, selection, onSelectionChang
       <StatusCards
         latestSnapshot={snapshots[snapshots.length - 1]}
         hasRegression={hasRegression}
+        regressions={regressions}
+        onSelect={onSelect}
         hasComparison={snapshots.length >= 2}
         functionCount={allFunctions.length}
       />
@@ -177,13 +214,23 @@ function HistoryView({ history, fetchInfo, isSample, selection, onSelectionChang
             </p>
           </div>
 
-          <FunctionPicker
-            summaries={summaries}
-            selection={selection}
-            maxCompared={MAX_COMPARED}
-            onToggle={toggleCompared}
-            onSelectAll={showAllFunctions}
-          />
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={downloadCsv}
+              className="glass-button px-4 py-2 text-xs whitespace-nowrap focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00ff9d]"
+              aria-label="Download CSV of the charted data"
+            >
+              Download CSV
+            </button>
+            <FunctionPicker
+              summaries={summaries}
+              selection={selection}
+              maxCompared={MAX_COMPARED}
+              onToggle={toggleCompared}
+              onSelectAll={showAllFunctions}
+            />
+          </div>
         </div>
 
         {allFunctions.length > 1 && (
@@ -298,10 +345,10 @@ function HistoryView({ history, fetchInfo, isSample, selection, onSelectionChang
           resetKey={tableResetKey}
         >
           {selectedFunction === 'all' ? (
-            <FunctionsTable summaries={summaries} onSelect={onSelect} sourceKey={sourceKey} />
+            <FunctionsTable summaries={summaries} onSelect={onSelect} sourceKey={sourceKey} repo={repo} />
           ) : (
             selectedHistories.map(h => (
-              <FunctionHistoryTable key={h.name} name={h.name} rows={h.rows} onBack={showAllFunctions} />
+              <FunctionHistoryTable key={h.name} name={h.name} rows={h.rows} onBack={showAllFunctions} repo={repo} />
             ))
           )}
         </ErrorBoundary>
@@ -347,6 +394,7 @@ function Dashboard() {
           selection={selection}
           onSelectionChange={setSelection}
           sourceKey={source || 'sample-data'}
+          sourceUrl={source}
           range={range}
           onRangeChange={setRange}
           relative={relative}

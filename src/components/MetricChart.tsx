@@ -1,5 +1,6 @@
-import { memo } from 'react';
+import { memo, useRef, useState } from 'react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, ReferenceLine } from 'recharts';
+import { downloadChartPng, findChartSvg } from '../exportPng';
 import type { RelativeBase, SeriesRow } from '../metrics';
 
 export interface MetricSeries {
@@ -43,6 +44,17 @@ function textAlternative(data: SeriesRow[], s: MetricSeries, unit: string, bases
 }
 
 function MetricChart({ title, unit, data, series, bases, fitAxis }: MetricChartProps) {
+  const sectionRef = useRef<HTMLElement>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const handleDownload = () => {
+    const svg = findChartSvg(sectionRef.current);
+    if (!svg) {
+      setExportError('The chart is not ready to export.');
+      return;
+    }
+    setExportError(null);
+    downloadChartPng(svg, title, data).catch(() => setExportError('Could not save the chart as PNG.'));
+  };
   const relative = bases !== undefined;
   const reported = relative
     ? series.some(s => bases[s.key]?.status !== 'unreported')
@@ -58,13 +70,26 @@ function MetricChart({ title, unit, data, series, bases, fitAxis }: MetricChartP
     : [];
 
   return (
-    <section className="p-6 bg-black/40 border-t border-[#00ff9d]/20" aria-label={title}>
-      <h3 className="text-sm font-bold text-[#00ff9d] uppercase tracking-widest mb-4">
-        {title}{' '}
-        <span className="text-[#00ff9d]/60 font-normal">
-          ({relative ? `% change since ${data[0]?.commit ?? 'the first snapshot'}` : unit})
-        </span>
-      </h3>
+    <section ref={sectionRef} className="p-6 bg-black/40 border-t border-[#00ff9d]/20" aria-label={title}>
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+        <h3 className="text-sm font-bold text-[#00ff9d] uppercase tracking-widest">
+          {title}{' '}
+          <span className="text-[#00ff9d]/60 font-normal">
+            ({relative ? `% change since ${data[0]?.commit ?? 'the first snapshot'}` : unit})
+          </span>
+        </h3>
+        {reported && (
+          <button
+            type="button"
+            onClick={handleDownload}
+            className="glass-button px-3 py-1 text-[10px] whitespace-nowrap focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00ff9d]"
+            aria-label={`Download ${title} chart as PNG`}
+          >
+            Download PNG
+          </button>
+        )}
+      </div>
+      {exportError && <p role="alert" className="text-[10px] text-[#ff0080] uppercase mb-2">{exportError}</p>}
       {reported ? (
         <>
           <div className="h-[300px] w-full">

@@ -72,6 +72,8 @@ export function toChartPoints(snapshots: Snapshot[], selectedFunction: string): 
 // One function's measurement in one snapshot, for the drill-down tables.
 export interface FunctionRow {
   commit: string;
+  // The full commit SHA, for links to the commit's GitHub page.
+  commitSha: string;
   generatedAt: string;
   // false when the snapshot does not contain the function exactly once; values are then all null.
   present: boolean;
@@ -97,6 +99,7 @@ export function functionHistory(snapshots: Snapshot[], name: string): FunctionRo
     const fn = uniqueFunction(snapshot, name);
     const row: FunctionRow = {
       commit: snapshot.commit_sha.substring(0, 7),
+      commitSha: snapshot.commit_sha,
       generatedAt: snapshot.generated_at,
       present: fn !== undefined,
       repeated: isRepeated(snapshot, name),
@@ -120,16 +123,42 @@ export function functionHistory(snapshots: Snapshot[], name: string): FunctionRo
 // CPU growth between two snapshots above which the regression card alerts.
 const REGRESSION_FACTOR = 1.1;
 
-// Whether any function's CPU grew by more than 10% between the last two snapshots. A function
-// that is missing from or repeated in either one has no measurement to compare.
-export function hasCpuRegression(snapshots: Snapshot[]): boolean {
-  if (snapshots.length < 2) return false;
+export interface CpuRegression {
+  name: string;
+  before: number;
+  after: number;
+  // null when the previous CPU was 0, so no percentage can be computed.
+  pctChange: number | null;
+}
+
+// Functions whose CPU grew by more than 10% between the last two snapshots, largest
+// percent change first. A function that is missing from or repeated in either snapshot
+// has no measurement to compare, so it is not listed.
+export function cpuRegressions(snapshots: Snapshot[]): CpuRegression[] {
+  if (snapshots.length < 2) return [];
   const [previous, latest] = snapshots.slice(-2);
-  return latest.functions.some(({ name }) => {
+  const offenders: CpuRegression[] = [];
+  for (const { name } of latest.functions) {
     const now = uniqueFunction(latest, name);
     const before = uniqueFunction(previous, name);
-    return now !== undefined && before !== undefined && now.cpu_instructions > before.cpu_instructions * REGRESSION_FACTOR;
-  });
+    if (now === undefined || before === undefined) continue;
+    if (now.cpu_instructions > before.cpu_instructions * REGRESSION_FACTOR) {
+      offenders.push({
+        name,
+        before: before.cpu_instructions,
+        after: now.cpu_instructions,
+        pctChange: before.cpu_instructions === 0
+          ? null
+          : ((now.cpu_instructions - before.cpu_instructions) / before.cpu_instructions) * 100,
+      });
+    }
+  }
+  return offenders.sort((a, b) => (b.pctChange ?? Infinity) - (a.pctChange ?? Infinity) || compareFunctionNames(a.name, b.name));
+}
+
+// Whether any function's CPU grew by more than 10% between the last two snapshots.
+export function hasCpuRegression(snapshots: Snapshot[]): boolean {
+  return cpuRegressions(snapshots).length > 0;
 }
 
 // One row per function in the history: its latest measurement, and whether the latest

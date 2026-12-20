@@ -216,9 +216,9 @@ describe('Dashboard App UI Component', () => {
   });
 
   it.each([
-    { name: 'flags a CPU increase above 10% between the last two snapshots', cpu: 111, status: 'Regression Detected' },
-    { name: 'stays clear for a CPU increase of 10% or less', cpu: 110, status: 'Clear' },
-  ])('$name', async ({ cpu, status }) => {
+    { name: 'flags a CPU increase above 10% between the last two snapshots', cpu: 111, status: 'Regression Detected', offenders: 1 },
+    { name: 'stays clear for a CPU increase of 10% or less', cpu: 110, status: 'Clear', offenders: 0 },
+  ])('$name', async ({ cpu, status, offenders }) => {
     const history: SnapshotHistory = {
       snapshots: [
         snapshot('aaaaaaa', [fn('mint', 100)]),
@@ -230,6 +230,71 @@ describe('Dashboard App UI Component', () => {
     render(<App />);
 
     expect(await screen.findByText(status)).toBeInTheDocument();
+    expect(screen.queryAllByRole('list', { name: 'Functions with a CPU regression' })).toHaveLength(offenders);
+  });
+
+  describe('regression offenders', () => {
+    function regressionCard() {
+      return screen.getByText('SYS.REGRESSION_STATE').closest('.glass-panel') as HTMLElement;
+    }
+
+    it('lists the functions driving Regression Detected with before → after CPU and opens a history', async () => {
+      fetchHistory.mockResolvedValue({
+        snapshots: [
+          snapshot('aaaaaaa', [fn('mint', 291573), fn('burn', 200), fn('hold', 100)]),
+          snapshot('bbbbbbb', [fn('mint', 449005), fn('burn', 260), fn('hold', 110)]),
+        ],
+      });
+      render(<App />);
+
+      expect(await screen.findByText('Regression Detected')).toBeInTheDocument();
+      const card = regressionCard();
+      expect(card).toHaveTextContent('Only CPU is checked and the 10% is fixed.');
+      const list = within(card).getByRole('list', { name: 'Functions with a CPU regression' });
+      expect(within(list).getAllByRole('listitem').map(item => item.textContent)).toEqual([
+        'mint 291,573 → 449,005 instructions (+54%)',
+        'burn 200 → 260 instructions (+30%)',
+      ]);
+      expect(list).not.toHaveTextContent('hold');
+
+      fireEvent.click(within(list).getByRole('button', { name: 'Show history of burn' }));
+      expect(screen.getByRole('region', { name: 'History of burn' })).toBeInTheDocument();
+      expect(screen.getByRole('combobox', { name: /Function/i })).toHaveValue('burn');
+    });
+
+    it('leaves out a name repeated in a snapshot', async () => {
+      fetchHistory.mockResolvedValue({
+        snapshots: [
+          snapshot('aaaaaaa', [fn('mint', 100), fn('burn', 100)]),
+          snapshot('bbbbbbb', [fn('mint', 100), fn('mint', 900), fn('burn', 200)]),
+        ],
+      });
+      render(<App />);
+
+      expect(await screen.findByText('Regression Detected')).toBeInTheDocument();
+      const list = within(regressionCard()).getByRole('list', { name: 'Functions with a CPU regression' });
+      expect(within(list).getAllByRole('listitem').map(item => item.textContent)).toEqual([
+        'burn 100 → 200 instructions (+100%)',
+      ]);
+    });
+
+    it('shows at most three offenders and counts the rest', async () => {
+      fetchHistory.mockResolvedValue({
+        snapshots: [
+          snapshot('aaaaaaa', [fn('alpha', 100), fn('beta', 100), fn('gamma', 100), fn('delta', 100)]),
+          snapshot('bbbbbbb', [fn('alpha', 200), fn('beta', 200), fn('gamma', 200), fn('delta', 200)]),
+        ],
+      });
+      render(<App />);
+
+      expect(await screen.findByText('Regression Detected')).toBeInTheDocument();
+      const card = regressionCard();
+      const list = within(card).getByRole('list', { name: 'Functions with a CPU regression' });
+      expect(within(list).getAllByRole('listitem')).toHaveLength(3);
+      expect(card).toHaveTextContent('and 1 more function');
+      expect(within(list).getByRole('button', { name: 'Show history of delta' })).toBeInTheDocument();
+      expect(within(list).queryByRole('button', { name: 'Show history of gamma' })).not.toBeInTheDocument();
+    });
   });
 
   describe('refresh and fetch time', () => {
@@ -646,6 +711,174 @@ describe('Dashboard App UI Component', () => {
       const row = within(await screen.findByRole('region', { name: 'Functions' })).getAllByRole('row')[1];
       expect(row).toHaveTextContent('mintnot recorded');
       expect(screen.getByText('SYS.LATEST_COMMIT').parentElement?.parentElement).toHaveTextContent('not recorded');
+    });
+  });
+
+  describe('commit links', () => {
+    function applyUrl(url: string) {
+      fireEvent.change(screen.getByPlaceholderText('DATASOURCE_URL'), { target: { value: url } });
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh Data' }));
+    }
+
+    it.each([
+      { name: 'github:// URL', url: 'github://BudgetGate/budgetgate-action-test/budgetgate-history/history.json' },
+      { name: 'raw.githubusercontent.com URL', url: 'https://raw.githubusercontent.com/BudgetGate/budgetgate-action-test/budgetgate-history/history.json' },
+    ])('links commit cells in both tables to the commit page ($name)', async ({ url }) => {
+      fetchHistory.mockResolvedValue({
+        snapshots: [
+          snapshot('aaaaaaa1111111111111111111111111111111', [fn('mint', 100)]),
+          snapshot('bbbbbbb2222222222222222222222222222222', [fn('mint', 120)]),
+        ],
+      });
+      render(<App />);
+      await screen.findByText('RESOURCE_TELEMETRY');
+
+      applyUrl(url);
+      const table = await screen.findByRole('region', { name: 'Functions' });
+      const link = within(table).getByRole('link', { name: 'bbbbbbb' });
+      expect(link).toHaveAttribute('href', 'https://github.com/BudgetGate/budgetgate-action-test/commit/bbbbbbb2222222222222222222222222222222');
+      expect(link).toHaveAttribute('target', '_blank');
+      expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+      // The visible text stays the short label.
+      expect(link).toHaveTextContent(/^bbbbbbb$/);
+
+      fireEvent.click(within(table).getByRole('button', { name: 'Show history of mint' }));
+      const history = screen.getByRole('region', { name: 'History of mint' });
+      expect(within(history).getAllByRole('link').map(a => a.getAttribute('href'))).toEqual([
+        'https://github.com/BudgetGate/budgetgate-action-test/commit/bbbbbbb2222222222222222222222222222222',
+        'https://github.com/BudgetGate/budgetgate-action-test/commit/aaaaaaa1111111111111111111111111111111',
+      ]);
+    });
+
+    it('does not link commits for a source that is not a GitHub history', async () => {
+      fetchHistory.mockResolvedValue({
+        snapshots: [
+          snapshot('aaaaaaa111', [fn('mint', 100)]),
+          snapshot('bbbbbbb222', [fn('mint', 120)]),
+        ],
+      });
+      render(<App />);
+      await screen.findByText('RESOURCE_TELEMETRY');
+
+      applyUrl('https://example.test/history.json');
+      const table = await screen.findByRole('region', { name: 'Functions' });
+      expect(within(table).queryByRole('link')).not.toBeInTheDocument();
+      expect(within(table).getByText('bbbbbbb')).toBeInTheDocument();
+
+      fireEvent.click(within(table).getByRole('button', { name: 'Show history of mint' }));
+      expect(within(screen.getByRole('region', { name: 'History of mint' })).queryByRole('link')).not.toBeInTheDocument();
+    });
+
+    it('keeps an empty SHA as plain "not recorded" text', async () => {
+      fetchHistory.mockResolvedValue({ snapshots: [snapshot('', [fn('mint', 100)])] });
+      render(<App />);
+      await screen.findByText('RESOURCE_TELEMETRY');
+
+      applyUrl('github://BudgetGate/budgetgate-action-test/budgetgate-history/history.json');
+      const table = await screen.findByRole('region', { name: 'Functions' });
+      const row = within(table).getAllByRole('row')[1];
+      expect(row).toHaveTextContent('mintnot recorded');
+      expect(within(row).queryByRole('link')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('CSV export', () => {
+    function readBlob(blob: Blob): Promise<string> {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(reader.error);
+        reader.readAsText(blob);
+      });
+    }
+
+    // jsdom has no URL.createObjectURL, so it is stubbed here; the Blob save itself is browser-only.
+    async function downloadCsv(): Promise<{ csv: string; filename: string }> {
+      const blobs: Blob[] = [];
+      const filenames: string[] = [];
+      const original = { create: URL.createObjectURL, revoke: URL.revokeObjectURL };
+      URL.createObjectURL = vi.fn((blob: Blob) => { blobs.push(blob); return 'blob:test-url'; }) as unknown as typeof URL.createObjectURL;
+      URL.revokeObjectURL = vi.fn() as unknown as typeof URL.revokeObjectURL;
+      const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+        filenames.push(this.download);
+      });
+      try {
+        fireEvent.click(screen.getByRole('button', { name: 'Download CSV of the charted data' }));
+        return { csv: await readBlob(blobs[0]), filename: filenames[0] };
+      } finally {
+        click.mockRestore();
+        if (original.create) URL.createObjectURL = original.create;
+        else delete (URL as unknown as Record<string, unknown>).createObjectURL;
+        if (original.revoke) URL.revokeObjectURL = original.revoke;
+        else delete (URL as unknown as Record<string, unknown>).revokeObjectURL;
+      }
+    }
+
+    it('exports the charted sample data with unknowns empty and zeros as 0', async () => {
+      fetchHistory.mockResolvedValue({
+        snapshots: [
+          snapshot('aaaaaaa', [fn('mint', 100)]),
+          snapshot('bbbbbbb', [fn('mint', 0)]),
+        ],
+      });
+      render(<App />);
+      await screen.findByText('RESOURCE_TELEMETRY');
+
+      const { csv, filename } = await downloadCsv();
+
+      expect(filename).toBe('budgetgate-sample-all.csv');
+      expect(csv).toBe([
+        'commit,cpu_instructions (instructions),read_bytes (bytes),write_bytes (bytes),read_entries (entries),write_entries (entries)',
+        'aaaaaaa,100,0,0,,',
+        'bbbbbbb,0,0,0,,',
+      ].join('\r\n') + '\r\n');
+    });
+
+    it('exports the selected function from a GitHub source with source and function in the file name', async () => {
+      fetchHistory.mockResolvedValue({
+        snapshots: [
+          snapshot('aaaaaaa', [fn('mint', 100), fn('burn', 50)]),
+          snapshot('bbbbbbb', [fn('mint', 120), fn('burn', 50)]),
+        ],
+      });
+      render(<App />);
+      await screen.findByText('RESOURCE_TELEMETRY');
+
+      fireEvent.change(screen.getByPlaceholderText('DATASOURCE_URL'), { target: { value: 'github://BudgetGate/budgetgate-action-test/budgetgate-history/history.json' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh Data' }));
+      const picker = await screen.findByRole('combobox', { name: /Function/i });
+      fireEvent.focus(picker);
+      fireEvent.change(picker, { target: { value: 'mint' } });
+      fireEvent.keyDown(picker, { key: 'Enter' });
+
+      const { csv, filename } = await downloadCsv();
+
+      expect(filename).toBe('budgetgate-BudgetGate-budgetgate-action-test-mint.csv');
+      expect(csv.split('\r\n')[0]).toBe('commit,cpu_instructions (instructions),read_bytes (bytes),write_bytes (bytes),read_entries (entries),write_entries (entries)');
+      expect(csv.split('\r\n').slice(1, 3)).toEqual(['aaaaaaa,100,0,0,,', 'bbbbbbb,120,0,0,,']);
+    });
+  });
+
+  describe('PNG export', () => {
+    beforeEach(() => { drawCharts.drawn = true; });
+    afterEach(() => { drawCharts.drawn = false; });
+
+    it('gives each chart a Download PNG control, and none when nothing is reported', async () => {
+      fetchHistory.mockResolvedValue({
+        snapshots: [
+          snapshot('aaaaaaa', [fn('mint', 100)]),
+          snapshot('bbbbbbb', [fn('mint', 120)]),
+        ],
+      });
+      render(<App />);
+      await screen.findByText('RESOURCE_TELEMETRY');
+
+      const cpu = screen.getByRole('region', { name: 'CPU instructions' });
+      expect(within(cpu).getByRole('button', { name: 'Download CPU instructions chart as PNG' })).toBeInTheDocument();
+      expect(within(screen.getByRole('region', { name: 'Ledger bytes' })).getByRole('button', { name: 'Download Ledger bytes chart as PNG' })).toBeInTheDocument();
+      // fn() builds schema 1.0 functions, so entry counts are not reported and there is nothing to export.
+      const entries = screen.getByRole('region', { name: 'Footprint entries' });
+      expect(within(entries).queryByRole('button', { name: /Download/ })).not.toBeInTheDocument();
     });
   });
 

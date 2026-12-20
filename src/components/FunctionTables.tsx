@@ -1,5 +1,6 @@
 import { memo, useMemo, useState } from 'react';
 import { ArrowLeft, ChevronRight, ListTree, History } from 'lucide-react';
+import type { GithubRepo } from '../api';
 import { groupFunctionSummaries } from '../metrics';
 import type { FunctionGroup, FunctionGroupSeparator, FunctionRow, FunctionSummary, MetricKey } from '../metrics';
 
@@ -37,6 +38,24 @@ function formatChange(change: number | null): string | null {
 
 function formatCommit(commit: string): string {
   return commit === '' ? 'not recorded' : commit;
+}
+
+// The commit label, linked to its GitHub commit page when the source names a repository.
+// A missing SHA or a source that is not GitHub stays plain text; a repo is never guessed.
+function CommitCell({ commit, commitSha, repo }: { commit: string; commitSha: string; repo: GithubRepo | null }) {
+  const label = formatCommit(commit);
+  if (commit === '' || commitSha === '' || !repo) return <>{label}</>;
+  const href = `https://github.com/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.repo)}/commit/${encodeURIComponent(commitSha)}`;
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="underline decoration-dotted underline-offset-2 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00ff9d]"
+    >
+      {label}
+    </a>
+  );
 }
 
 function formatCap(pct: number | null): string {
@@ -87,10 +106,12 @@ function MetricCell({ row, metric }: { row: FunctionRow; metric: MetricKey }) {
 function SummaryTable({
   summaries,
   onSelect,
+  repo,
   caption,
 }: {
   summaries: FunctionSummary[];
   onSelect: (name: string) => void;
+  repo: GithubRepo | null;
   caption: string;
 }) {
   return (
@@ -120,7 +141,7 @@ function SummaryTable({
                 </button>
               </th>
               <td className={`${td} text-[#00ff9d]/70`}>
-                {formatCommit(latest.commit)}
+                <CommitCell commit={latest.commit} commitSha={latest.commitSha} repo={repo} />
                 {!inLatestSnapshot && <span className="ml-2 text-[#ff0080] uppercase">not in latest snapshot</span>}
               </td>
               {latest.present ? (
@@ -144,12 +165,14 @@ interface FunctionsTableProps {
   onSelect: (name: string) => void;
   // Identifies the data source, so the grouping choice is remembered per source.
   sourceKey: string;
+  // The GitHub repository to link commits to; null when the source is not a GitHub history.
+  repo: GithubRepo | null;
 }
 
 // Latest measurement of every function in the history; each row opens that function's history.
 // Grouping by contract is off by default and only inferred from function names, so it is
 // presented as a display choice rather than a property of the snapshot.
-function FunctionsTableView({ summaries, onSelect, sourceKey }: FunctionsTableProps) {
+function FunctionsTableView({ summaries, onSelect, sourceKey, repo }: FunctionsTableProps) {
   const [choice, setChoice] = useState(() => ({ sourceKey, separator: readStoredGrouping(sourceKey) }));
   const separator = choice.sourceKey === sourceKey ? choice.separator : readStoredGrouping(sourceKey);
 
@@ -205,7 +228,7 @@ function FunctionsTableView({ summaries, onSelect, sourceKey }: FunctionsTablePr
       </div>
 
       {!grouped ? (
-        <SummaryTable summaries={summaries} onSelect={onSelect} caption="All functions" />
+        <SummaryTable summaries={summaries} onSelect={onSelect} repo={repo} caption="All functions" />
       ) : (
         <div className="space-y-4">
           {grouped.groups.map(group => (
@@ -214,7 +237,7 @@ function FunctionsTableView({ summaries, onSelect, sourceKey }: FunctionsTablePr
                 <span className="font-bold">{group.name}</span>
                 <span className="text-[#00ff9d]/60"> · {functionCount(group.summaries.length)} · {largestChangeText(group)}</span>
               </summary>
-              <SummaryTable summaries={group.summaries} onSelect={onSelect} caption={`Functions in ${group.name}`} />
+              <SummaryTable summaries={group.summaries} onSelect={onSelect} repo={repo} caption={`Functions in ${group.name}`} />
             </details>
           ))}
           {grouped.ungrouped.length > 0 && (
@@ -223,7 +246,7 @@ function FunctionsTableView({ summaries, onSelect, sourceKey }: FunctionsTablePr
                 <span className="font-bold">Ungrouped functions</span>
                 <span className="text-[#00ff9d]/60"> · {functionCount(grouped.ungrouped.length)}</span>
               </summary>
-              <SummaryTable summaries={grouped.ungrouped} onSelect={onSelect} caption="Functions without a group" />
+              <SummaryTable summaries={grouped.ungrouped} onSelect={onSelect} repo={repo} caption="Functions without a group" />
             </details>
           )}
           {grouped.groups.length === 0 && grouped.ungrouped.length === 0 && (
@@ -239,10 +262,12 @@ interface FunctionHistoryTableProps {
   name: string;
   rows: FunctionRow[];
   onBack: () => void;
+  // The GitHub repository to link commits to; null when the source is not a GitHub history.
+  repo: GithubRepo | null;
 }
 
 // Every snapshot's measurement of one function, newest first, so a jump can be traced to its commit.
-function FunctionHistoryTableView({ name, rows, onBack }: FunctionHistoryTableProps) {
+function FunctionHistoryTableView({ name, rows, onBack, repo }: FunctionHistoryTableProps) {
   const newestFirst = [...rows].reverse();
   return (
     <section className="p-6 bg-black/40 border-t border-[#00ff9d]/20" aria-label={`History of ${name}`}>
@@ -272,7 +297,9 @@ function FunctionHistoryTableView({ name, rows, onBack }: FunctionHistoryTablePr
           <tbody>
             {newestFirst.map((row, i) => (
               <tr key={`${row.commit}-${i}`} className="border-b border-[#00ff9d]/10">
-                <th className={`${td} text-left text-[#00ff9d] font-bold`} scope="row">{formatCommit(row.commit)}</th>
+                <th className={`${td} text-left text-[#00ff9d] font-bold`} scope="row">
+                  <CommitCell commit={row.commit} commitSha={row.commitSha} repo={repo} />
+                </th>
                 <td className={`${td} text-[#00ff9d]/70`}>{row.generatedAt ? new Date(row.generatedAt).toLocaleString() : 'not recorded'}</td>
                 {row.present ? (
                   <>

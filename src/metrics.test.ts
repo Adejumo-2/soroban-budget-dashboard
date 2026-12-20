@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { Snapshot, SnapshotFunction } from './api';
-import { compareFunctionNames, comparisonRows, functionChanges, functionHistory, functionKey, functionSummaries, groupFunctionSummaries, hasCpuRegression, METRIC_KEYS, metricValue, OTHER_KEY, STACK_NAMED, stackedSeries, toChartPoints, topMovers, toRelativePoints } from './metrics';
+import { compareFunctionNames, comparisonRows, cpuRegressions, functionChanges, functionHistory, functionKey, functionSummaries, groupFunctionSummaries, hasCpuRegression, METRIC_KEYS, metricValue, OTHER_KEY, STACK_NAMED, stackedSeries, toChartPoints, topMovers, toRelativePoints } from './metrics';
 import type { ChartPoint, FunctionRow, MetricKey } from './metrics';
 
 function fn(name: string, overrides: Partial<SnapshotFunction> = {}): SnapshotFunction {
@@ -81,6 +81,7 @@ describe('functionHistory', () => {
     ], 'bump');
 
     expect(rows.map(r => r.commit)).toEqual(['aaaaaaa', 'bbbbbbb']);
+    expect(rows.map(r => r.commitSha)).toEqual(['aaaaaaa111', 'bbbbbbb222']);
     expect(rows[0].changePct.cpu_instructions).toBeNull();
     expect(rows[1].values.cpu_instructions).toBe(449005);
     expect(rows[1].changePct.cpu_instructions).toBeCloseTo(53.99, 2);
@@ -155,6 +156,40 @@ describe('hasCpuRegression', () => {
   ];
   it.each(cases)('$name → $want', ({ snapshots, want }) => {
     expect(hasCpuRegression(snapshots.map(functions => snapshot(functions)))).toBe(want);
+  });
+});
+
+describe('cpuRegressions', () => {
+  const cpu = (value: number, name = 'mint') => fn(name, { cpu_instructions: value });
+
+  it('lists each offender with before, after and percent change, largest first', () => {
+    const offenders = cpuRegressions([
+      snapshot([cpu(291573), cpu(200, 'burn'), cpu(100, 'hold')]),
+      snapshot([cpu(449005), cpu(260, 'burn'), cpu(110, 'hold')]),
+    ]);
+
+    expect(offenders.map(o => [o.name, o.before, o.after])).toEqual([
+      ['mint', 291573, 449005],
+      ['burn', 200, 260],
+    ]);
+    expect(offenders[0].pctChange).toBeCloseTo(53.99, 2);
+    expect(offenders[1].pctChange).toBe(30);
+  });
+
+  it('has no offenders for a single snapshot or a rise of exactly 10%', () => {
+    expect(cpuRegressions([snapshot([cpu(100)])])).toEqual([]);
+    expect(cpuRegressions([snapshot([cpu(100)]), snapshot([cpu(110)])])).toEqual([]);
+  });
+
+  it('leaves out a name repeated in either snapshot', () => {
+    expect(cpuRegressions([snapshot([cpu(100)]), snapshot([cpu(100), cpu(900)])])).toEqual([]);
+    expect(cpuRegressions([snapshot([cpu(100), cpu(100)]), snapshot([cpu(900)])])).toEqual([]);
+  });
+
+  it('reports no percentage when the previous CPU was 0', () => {
+    expect(cpuRegressions([snapshot([cpu(0)]), snapshot([cpu(5)])])).toEqual([
+      { name: 'mint', before: 0, after: 5, pctChange: null },
+    ]);
   });
 });
 
