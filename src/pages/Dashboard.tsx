@@ -5,6 +5,7 @@ import { comparisonRows, functionHistory, functionKey, functionSummaries, detect
 import type { ChartPoint, MetricKey } from '../metrics';
 import Header from '../components/Header';
 import ErrorBoundary from '../components/ErrorBoundary';
+import CompareProjects from '../components/CompareProjects';
 import HistoryRange from '../components/HistoryRange';
 import type { IndexRange } from '../components/HistoryRange';
 import MetricChart from '../components/MetricChart';
@@ -621,6 +622,10 @@ function Dashboard() {
         <main className="max-w-7xl mx-auto space-y-8 relative z-10 font-mono">
           <TimeControls settings={timeSettings} onChange={changeTimeSettings} />
           {content(state)}
+          {/* Its own source, state and error boundary, so a failure on one side leaves the other alone. */}
+          <ErrorBoundary level="section" sectionName="Project comparison">
+            <CompareProjects source={source} state={state} />
+          </ErrorBoundary>
         </main>
       </TimeSettingsContext.Provider>
     </div>
