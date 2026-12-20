@@ -1,16 +1,19 @@
-import { memo, useContext } from 'react';
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, ReferenceLine } from 'recharts';
-import { formatPercent } from '../changeFormat';
+import { memo, useContext, useMemo, useState } from 'react';
+import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine } from 'recharts';
 import { REGRESSION_LIMIT_PCT, riseKey } from '../metrics';
 import { pointIndex, SYNC_ID } from '../chartSync';
+import HelpTip from './HelpTip';
+import { helpFor } from '../metricHelp';
 import type { RelativeBase, SeriesRow } from '../metrics';
-import { exactNumber, shortNumber } from '../numbers';
+import { formatFull, formatTick, timeTicks, zoneLabel } from '../timeAxis';
+import { exactNumber, formatChange, shortNumber } from '../numbers';
 import type { NumberSettings, Unit } from '../numbers';
 import { NumberSettingsContext } from '../numberContext';
 import ChartFullscreen from './ChartFullscreen';
 import { computeAxis, DEFAULT_AXIS_MODE, hasExtremeValue, logUseful } from '../axis';
 import type { AxisMode } from '../axis';
 import AxisModeSwitch from './AxisModeSwitch';
+import SeriesLegend from './SeriesLegend';
 
 export interface MetricSeries {
   key: string;
@@ -30,6 +33,11 @@ interface MetricChartProps {
   // Fit the vertical axis to the data instead of starting it at 0, for a section of the history.
   // It is the default only: a `mode` the reader chose wins. Neither applies to the relative view.
   fitAxis?: boolean;
+  // The reader's notes by commit (first seven characters), drawn where the commit is in the data.
+  commitNotes?: Record<string, string>;
+  // When set, the horizontal axis is time, not commits: the time of each row of data, in
+  // milliseconds, oldest first.
+  times?: number[];
   // Mark the points whose rise since the previous measurement is above the regression limit. The
   // rows must carry the rises (withRegressionMarks); without them nothing is marked.
   markers?: boolean;
@@ -50,9 +58,9 @@ interface MetricChartProps {
 // Larger labels on the full screen, so they can be read from across a room.
 const fontSize = (large: boolean) => (large ? 14 : 10);
 
-// The same wording and rounding as the tables; an exact zero is a plain 0%.
+// The same wording and rounding as the tables (numbers.ts).
 function percent(value: number): string {
-  return value === 0 ? '0%' : formatPercent(value);
+  return formatChange(value) ?? '';
 }
 
 function riseOf(row: SeriesRow | undefined, series: string): number | null {
@@ -90,7 +98,8 @@ function pointDot(s: MetricSeries, markers: boolean, radius: number) {
 }
 
 // A short description of each series for screen readers, since the chart itself is an image.
-function textAlternative(data: SeriesRow[], s: MetricSeries, unit: Unit, settings: NumberSettings, bases?: Record<string, RelativeBase>, markers?: boolean, sum?: boolean): string {
+function textAlternative(data: SeriesRow[], s: MetricSeries, unit: Unit, settings: NumberSettings, bases?: Record<string, RelativeBase>, markers?: boolean, sum?: boolean, hidden = false): string {
+  if (hidden) return `${s.name}: hidden from the chart.`;
   return `${describe(data, s, unit, settings, bases)}${markers ? regressionText(data, s, sum) : ''}`;
 }
 
@@ -116,11 +125,40 @@ function describe(data: SeriesRow[], s: MetricSeries, unit: Unit, settings: Numb
   return `${s.name}: ${exactNumber(first[s.key] as number, unit, settings.locale)} at ${first.commit}, ${exactNumber(last[s.key] as number, unit, settings.locale)} at ${last.commit}.`;
 }
 
-function MetricChart({ title, unit, data, series, bases, fitAxis, pinnedIndex, onHover, onPin, mode, chartId, onModeChange, markers = false, sum = false }: MetricChartProps) {
+function MetricChart({ title, unit, data, series, bases, fitAxis, pinnedIndex, onHover, onPin, mode, chartId, onModeChange, markers = false, sum = false, times, commitNotes }: MetricChartProps) {
   const settings = useContext(NumberSettingsContext);
   // The chart's units are the metrics' own: instructions, bytes or entries.
   const numberUnit = unit as Unit;
+  const timed = times !== undefined && times.length > 0;
+  // Time mode: each row carries its time, and the axis gets ticks on whole hours, days or months.
+  const rows = useMemo(() => (timed ? data.map((row, i) => ({ ...row, time: times[i] })) : data), [timed, data, times]);
+  const first = timed ? times[0] : 0;
+  const last = timed ? times[times.length - 1] : 0;
+  const ticks = useMemo(() => (timed ? timeTicks(first, last) : undefined), [timed, first, last]);
   const relative = bases !== undefined;
+  // Lines the reader hid by choosing them in the legend, kept by series key, so the choice stays
+  // when another function is selected. If the keys no longer match any current series (another
+  // set of functions), every line is shown: the last visible line cannot be hidden.
+  const [hiddenKeys, setHiddenKeys] = useState<ReadonlySet<string>>(new Set());
+  const [refused, setRefused] = useState(false);
+  const keys = series.map(s => s.key);
+  const hidden = new Set(keys.filter(k => hiddenKeys.has(k)));
+  if (hidden.size >= keys.length) hidden.clear();
+  const toggle = (key: string) => {
+    const current = new Set(keys.filter(k => hiddenKeys.has(k)));
+    if (current.size >= keys.length) current.clear();
+    if (current.has(key)) current.delete(key);
+    else if (keys.length - current.size <= 1) { setRefused(true); return; }
+    else current.add(key);
+    setRefused(false);
+    setHiddenKeys(current);
+  };
+  const only = (key: string) => { setRefused(false); setHiddenKeys(new Set(keys.filter(k => k !== key))); };
+  const showAll = () => { setRefused(false); setHiddenKeys(new Set()); };
+  // The reader's notes on the commits in the data, with where each sits on the horizontal axis.
+  const noted = commitNotes
+    ? data.flatMap((point, i) => (commitNotes[point.commit] !== undefined ? [{ commit: point.commit, text: commitNotes[point.commit], x: timed ? times?.[i] : point.commit }] : []))
+    : [];
   const reported = relative
     ? series.some(s => bases[s.key]?.status !== 'unreported')
     : data.some(point => series.some(s => typeof point[s.key] === 'number'));
@@ -152,7 +190,8 @@ function MetricChart({ title, unit, data, series, bases, fitAxis, pinnedIndex, o
         available={reported}
         heading={
           <>
-            {title}{' '}
+            {title}
+            {helpFor(title) && <HelpTip help={helpFor(title)!} />}{' '}
             <span className="text-[#00ff9d]/60 font-normal">
               ({relative ? `% change since ${data[0]?.commit ?? 'the first snapshot'}` : unit})
             </span>
@@ -190,7 +229,7 @@ function MetricChart({ title, unit, data, series, bases, fitAxis, pinnedIndex, o
           <div className={large ? 'flex-1 min-h-[200px] w-full' : 'h-[300px] w-full'}>
             <ResponsiveContainer width="100%" height="100%">
               <LineChart
-                data={data}
+                data={rows}
                 margin={{ top: 10, right: 30, left: 20, bottom: 10 }}
                 syncId={SYNC_ID}
                 onMouseMove={state => onHover(pointIndex(state))}
@@ -203,7 +242,16 @@ function MetricChart({ title, unit, data, series, bases, fitAxis, pinnedIndex, o
               >
                 <CartesianGrid strokeDasharray="2 2" stroke="rgba(0,255,157,0.1)" vertical={false} />
                 <XAxis
-                  dataKey="commit"
+                  dataKey={timed ? 'time' : 'commit'}
+                  {...(timed
+                    ? {
+                        type: 'number' as const,
+                        scale: 'time' as const,
+                        domain: ['dataMin', 'dataMax'] as [string, string],
+                        ticks,
+                        tickFormatter: (value: number) => formatTick(value, last - first),
+                      }
+                    : {})}
                   stroke="#00ff9d"
                   tick={{ fill: '#00ff9d', fontSize: fontSize(large), fontFamily: 'monospace' }}
                   tickMargin={12}
@@ -241,14 +289,23 @@ function MetricChart({ title, unit, data, series, bases, fitAxis, pinnedIndex, o
                     if (rise === null) return text;
                     return `${text} ◆ ${percent(rise)} since the previous measurement${sum ? ' (sum of all functions)' : ''}`;
                   }}
+                  labelFormatter={(label, payload) => {
+                    const commit = timed ? payload?.[0]?.payload?.commit : String(label);
+                    const note = typeof commit === 'string' ? commitNotes?.[commit] : undefined;
+                    const text = timed ? `${formatFull(Number(label))}${commit ? ` · ${commit}` : ''}` : String(label);
+                    return note !== undefined ? `${text}: ${note}` : text;
+                  }}
                   cursor={{ stroke: 'rgba(0,255,157,0.5)', strokeWidth: 1, strokeDasharray: '4 4' }}
                   // Each chart keeps its tooltip inside its own box, so they never overlap or leave the screen.
                   allowEscapeViewBox={{ x: false, y: false }}
                   isAnimationActive={false}
                 />
+                {noted.map(n => (
+                  <ReferenceLine key={`note-${n.commit}`} x={n.x} stroke="#ff0080" strokeDasharray="3 3" label={{ value: 'note', position: 'insideTopLeft', fill: '#ff0080', fontSize: 10, fontFamily: 'monospace' }} />
+                ))}
                 {pinnedIndex !== null && data[pinnedIndex] && (
                   // shortcut: positioned by commit label, so two snapshots with the same short SHA share a line; key by index if that shows up.
-                  <ReferenceLine x={data[pinnedIndex].commit} stroke="#ffffff" strokeWidth={2} ifOverflow="hidden" />
+                  <ReferenceLine x={timed ? times?.[pinnedIndex] : data[pinnedIndex].commit} stroke="#ffffff" strokeWidth={2} ifOverflow="hidden" />
                 )}
                 {relative && (
                   <ReferenceLine
@@ -259,18 +316,13 @@ function MetricChart({ title, unit, data, series, bases, fitAxis, pinnedIndex, o
                     label={{ value: '0% no change', position: 'insideTopRight', fill: '#ffffff', fontSize: 10, fontFamily: 'monospace' }}
                   />
                 )}
-                {series.length > 1 && (
-                  <Legend
-                    wrapperStyle={{ paddingTop: '24px', fontFamily: 'monospace', fontSize: large ? '15px' : '12px' }}
-                    iconType="plainline"
-                  />
-                )}
                 {series.map(s => (
                   <Line
                     key={s.key}
                     type="step"
                     dataKey={s.key}
                     name={s.name}
+                    hide={hidden.has(s.key)}
                     stroke={s.color}
                     strokeWidth={2}
                     strokeDasharray={s.dash}
@@ -281,6 +333,19 @@ function MetricChart({ title, unit, data, series, bases, fitAxis, pinnedIndex, o
               </LineChart>
             </ResponsiveContainer>
           </div>
+          {noted.length > 0 && (
+            <ul aria-label={`${title} notes`} className="mt-3 space-y-1 text-[10px] text-[#00ff9d]/80">
+              {noted.map(n => <li key={n.commit} className="break-words"><span className="text-[#ff0080] font-bold">Note on {n.commit}:</span> {n.text}</li>)}
+            </ul>
+          )}
+          {series.length > 1 && (
+            <SeriesLegend title={title} series={series} hidden={hidden} onToggle={toggle} onOnly={only} onShowAll={showAll} refused={refused} />
+          )}
+          {timed && (
+            <p className="text-[10px] text-[#00ff9d]/70 mt-2" role="note" aria-label="Time axis">
+              Times are in your time zone: {zoneLabel(first)}. From {formatFull(first)} to {formatFull(last)}.
+            </p>
+          )}
           {marked && (
             <p className="text-[10px] text-[#00ff9d]/70 uppercase mt-2">
               ◆ A diamond marks a rise of more than {REGRESSION_LIMIT_PCT}% since the previous measurement.
@@ -291,7 +356,7 @@ function MetricChart({ title, unit, data, series, bases, fitAxis, pinnedIndex, o
             <p key={note} className={`${large ? 'text-xs' : 'text-[10px]'} text-[#00ff9d]/70 uppercase mt-2`}>{note}</p>
           ))}
           <ul className="sr-only" aria-label={`${title} summary`}>
-            {series.map(s => <li key={s.key}>{textAlternative(data, s, numberUnit, settings, bases, markers, sum)}</li>)}
+            {series.map(s => <li key={s.key}>{textAlternative(data, s, numberUnit, settings, bases, markers, sum, hidden.has(s.key))}</li>)}
           </ul>
         </>
       ) : (
