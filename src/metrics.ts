@@ -44,15 +44,17 @@ function isRepeated(snapshot: Snapshot, name: string): boolean {
 // over all functions when selectedFunction is 'all'. null means unknown: the
 // function is missing from the snapshot or repeated in it, or a value was not
 // reported. A sum is never taken over a partial set of values; repeated entries
-// are each a real measurement, so the sum includes them.
-export function metricValue(snapshot: Snapshot, selectedFunction: string, key: MetricKey): number | null {
+// are each a real measurement, so the sum includes them. `exclude` names functions the reader
+// left out of the sum; if none of the snapshot's functions is left, the value is unknown, not 0.
+export function metricValue(snapshot: Snapshot, selectedFunction: string, key: MetricKey, exclude?: ReadonlySet<string>): number | null {
   if (selectedFunction !== 'all') {
     const fn = uniqueFunction(snapshot, selectedFunction);
     return fn ? valueOf(fn, key) : null;
   }
-  if (snapshot.functions.length === 0) return null;
+  const included = exclude && exclude.size > 0 ? snapshot.functions.filter(fn => !exclude.has(fn.name)) : snapshot.functions;
+  if (included.length === 0) return null;
   let total = 0;
-  for (const fn of snapshot.functions) {
+  for (const fn of included) {
     const value = valueOf(fn, key);
     if (value === null) return null;
     total += value;
@@ -106,7 +108,7 @@ export function memoryRows(snapshots: Snapshot[], selection: string | string[]):
   });
 }
 
-export function toChartPoints(snapshots: Snapshot[], selectedFunction: string): ChartPoint[] {
+export function toChartPoints(snapshots: Snapshot[], selectedFunction: string, exclude?: ReadonlySet<string>): ChartPoint[] {
   return snapshots.map(snapshot => {
     const point: ChartPoint = {
       commit: snapshot.commit_sha.substring(0, 7),
@@ -117,7 +119,7 @@ export function toChartPoints(snapshots: Snapshot[], selectedFunction: string): 
       write_entries: null,
     };
     for (const key of METRIC_KEYS) {
-      point[key] = metricValue(snapshot, selectedFunction, key);
+      point[key] = metricValue(snapshot, selectedFunction, key, exclude);
     }
     return point;
   });
@@ -137,6 +139,11 @@ export interface FunctionRow {
   // Percent change of each metric since the function's previous measurement; null when there
   // is none, either value is unknown, or the previous value was 0.
   changePct: Record<MetricKey, number | null>;
+  // The same change as a number (value minus base); null when either is unknown. Unlike the
+  // percentage it exists for a rise from zero.
+  change: Record<MetricKey, number | null>;
+  // The value the change is measured against; null when there is none.
+  base: Record<MetricKey, number | null>;
   // core's pct_of_network_cap; null when the snapshot predates core reading network caps (0).
   pctOfNetworkCap: number | null;
   // Memory in bytes when usable (see usableMemory), and its change like the metrics'.
@@ -148,12 +155,16 @@ function emptyMetrics(): Record<MetricKey, number | null> {
   return { cpu_instructions: null, read_bytes: null, write_bytes: null, read_entries: null, write_entries: null };
 }
 
-// The function's row for every snapshot, oldest first. Changes are taken against the last
-// snapshot that contained the function, so a gap in the history does not hide a jump.
-export function functionHistory(snapshots: Snapshot[], name: string): FunctionRow[] {
-  let previous: Record<MetricKey, number | null> | null = null;
-  let previousMemory: number | null = null;
-  return snapshots.map(snapshot => {
+// What a change is measured against: the previous snapshot that contained the function, its
+// first one, or the measurement at a chosen commit (first seven characters).
+export type ChangeBase = { kind: 'previous' } | { kind: 'first' } | { kind: 'commit'; commit: string };
+
+export const PREVIOUS_BASE: ChangeBase = { kind: 'previous' };
+
+// The function's row for every snapshot, oldest first. By default changes are taken against the
+// last snapshot that contained the function, so a gap in the history does not hide a jump.
+export function functionHistory(snapshots: Snapshot[], name: string, base: ChangeBase = PREVIOUS_BASE): FunctionRow[] {
+  const rows: FunctionRow[] = snapshots.map(snapshot => {
     const fn = uniqueFunction(snapshot, name);
     const row: FunctionRow = {
       commit: snapshot.commit_sha.substring(0, 7),
@@ -163,24 +174,39 @@ export function functionHistory(snapshots: Snapshot[], name: string): FunctionRo
       repeated: isRepeated(snapshot, name),
       values: emptyMetrics(),
       changePct: emptyMetrics(),
+      change: emptyMetrics(),
+      base: emptyMetrics(),
       pctOfNetworkCap: null,
       memory: null,
       memoryChangePct: null,
     };
     if (!fn) return row;
-    for (const key of METRIC_KEYS) {
-      const value = valueOf(fn, key);
-      const before = previous ? previous[key] : null;
-      row.values[key] = value;
-      row.changePct[key] = value !== null && before !== null && before !== 0 ? ((value - before) / before) * 100 : null;
-    }
+    for (const key of METRIC_KEYS) row.values[key] = valueOf(fn, key);
     row.pctOfNetworkCap = fn.pct_of_network_cap > 0 ? fn.pct_of_network_cap : null;
     row.memory = usableMemory(fn);
-    row.memoryChangePct = row.memory !== null && previousMemory !== null ? ((row.memory - previousMemory) / previousMemory) * 100 : null;
-    previousMemory = row.memory;
-    previous = row.values;
     return row;
   });
+
+  const measured = rows.filter(row => row.present);
+  const fixed = base.kind === 'first' ? measured[0] : base.kind === 'commit' ? measured.find(row => row.commit === base.commit) : undefined;
+  let previous: FunctionRow | undefined;
+  for (const row of rows) {
+    if (!row.present) continue;
+    // The base row itself has nothing to be compared with.
+    const against = base.kind === 'previous' ? previous : fixed === row ? undefined : fixed;
+    if (against) {
+      for (const key of METRIC_KEYS) {
+        const value = row.values[key];
+        const before = against.values[key];
+        row.base[key] = before;
+        row.change[key] = value !== null && before !== null ? value - before : null;
+        row.changePct[key] = value !== null && before !== null && before !== 0 ? ((value - before) / before) * 100 : null;
+      }
+      row.memoryChangePct = row.memory !== null && against.memory !== null ? ((row.memory - against.memory) / against.memory) * 100 : null;
+    }
+    previous = row;
+  }
+  return rows;
 }
 
 // Percentage growth between two snapshots above which the regression card alerts (matches core's --max-delta-pct default).
@@ -350,6 +376,37 @@ export function summarizeNetworks(snapshots: Snapshot[]): NetworkSummary[] {
   return Array.from(byNetwork.values());
 }
 
+// The measure with the largest rise between the last two snapshots among those detectRegressions
+// counts, for the regression card: largest relative rise first, a rise from zero before any
+// percentage. Null when nothing rose past the limit.
+export interface LargestRegression {
+  name: string;
+  metric: MetricKey;
+  before: number;
+  after: number;
+  // null when the measure was 0 before.
+  pct: number | null;
+}
+
+export function largestRegression(snapshots: Snapshot[]): LargestRegression | null {
+  if (snapshots.length < 2) return null;
+  const [previous, latest] = snapshots.slice(-2);
+  let worst: LargestRegression | null = null;
+  for (const { name } of latest.functions) {
+    const nowFn = uniqueFunction(latest, name);
+    const beforeFn = uniqueFunction(previous, name);
+    if (!nowFn || !beforeFn) continue;
+    for (const metric of METRIC_KEYS) {
+      const before = valueOf(beforeFn, metric);
+      const after = valueOf(nowFn, metric);
+      if (before === null || after === null || !isMetricRegression(before, after)) continue;
+      const pct = before === 0 ? null : ((after - before) / before) * 100;
+      if (!worst || (pct ?? Infinity) > (worst.pct ?? Infinity)) worst = { name, metric, before, after, pct };
+    }
+  }
+  return worst;
+}
+
 // One row per function in the history: its latest measurement, and whether the latest
 // snapshot still contains it. Functions in the latest snapshot come first, in its order.
 // One cell of the heat map: a function in one snapshot.
@@ -388,6 +445,99 @@ export function heatMapRows(snapshots: Snapshot[], names: string[], key: MetricK
 // How many of a function's measurements the Functions table's trend line shows.
 export const TREND_WINDOW = 20;
 
+// How stable a function's cost is (issue #198). Cost is one metric, CPU instructions by default.
+//
+// Method, kept simple so it is easy to check by hand:
+// - Use only measurements from the same network as the function's latest measured value, so
+//   values from different networks are never mixed.
+// - Take the last STABILITY_WINDOW + 2 measurements with a known value (at most 21 changes).
+// - A change is a step between consecutive measurements whose values differ. Its size is the
+//   absolute percentage change against the previous value, when that value is above 0. A change
+//   from 0 has no percentage but still counts as a change.
+// - "Usual" size is the median of those percentages; the largest is also reported.
+// - The latest change is compared with the up to STABILITY_WINDOW changes before it.
+// - Fewer than MIN_STABILITY_MEASUREMENTS measurements gives enough: false.
+// It says nothing about the cause: the code and the network can both move the value.
+export const STABILITY_WINDOW = 20;
+export const MIN_STABILITY_MEASUREMENTS = 3;
+
+export interface StabilityChange {
+  // Signed percent change against the previous value; null when the previous value is 0.
+  pct: number | null;
+  absPct: number | null;
+  changed: boolean;
+}
+
+export interface FunctionStability {
+  metric: MetricKey;
+  // Measurements with a known value, from the same network as the latest one.
+  measurements: number;
+  // Changes between consecutive measurements; 0 with fewer than 2 measurements.
+  changes: number;
+  // Changes whose value differs from the previous one.
+  changedCount: number;
+  // Median and largest absolute percent change over changes with a percentage; null when none.
+  usualAbsPct: number | null;
+  largestAbsPct: number | null;
+  // The latest change and how it compares with earlier changes; null with fewer than 2 measurements.
+  latest: (StabilityChange & {
+    // Earlier changes with a percentage, and how many are smaller than the latest one.
+    compared: number;
+    smaller: number;
+    // True when the latest change has a percentage and is larger than every earlier measured change.
+    largerThanAll: boolean;
+  }) | null;
+  enough: boolean;
+}
+
+function median(values: number[]): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+export function functionStability(snapshots: Snapshot[], name: string, metric: MetricKey = 'cpu_instructions'): FunctionStability {
+  const points: { network: string; value: number }[] = [];
+  for (const snapshot of snapshots) {
+    const fn = uniqueFunction(snapshot, name);
+    if (!fn) continue;
+    const value = valueOf(fn, metric);
+    if (value === null) continue;
+    points.push({ network: snapshotNetwork(snapshot), value });
+  }
+  const latestNetwork = points.length > 0 ? points[points.length - 1].network : null;
+  const sameNetwork = latestNetwork === null ? [] : points.filter(point => point.network === latestNetwork);
+  const window = sameNetwork.slice(-(STABILITY_WINDOW + 2));
+  const changes: StabilityChange[] = [];
+  for (let i = 1; i < window.length; i++) {
+    const before = window[i - 1].value;
+    const after = window[i].value;
+    const pct = before > 0 ? ((after - before) / before) * 100 : null;
+    changes.push({ pct, absPct: pct === null ? null : Math.abs(pct), changed: after !== before });
+  }
+  const latestChange = changes.length > 0 ? changes[changes.length - 1] : null;
+  const earlierWithPct = changes.slice(0, -1).flatMap(change => (change.absPct === null ? [] : [change.absPct]));
+  const measured = changes.flatMap(change => (change.absPct === null ? [] : [change.absPct]));
+  const latestAbs = latestChange?.absPct ?? null;
+  const smaller = latestAbs === null ? 0 : earlierWithPct.filter(value => value < latestAbs).length;
+  return {
+    metric,
+    measurements: window.length,
+    changes: changes.length,
+    changedCount: changes.filter(change => change.changed).length,
+    usualAbsPct: median(measured),
+    largestAbsPct: measured.length > 0 ? Math.max(...measured) : null,
+    latest: latestChange === null ? null : {
+      ...latestChange,
+      compared: earlierWithPct.length,
+      smaller,
+      largerThanAll: latestAbs !== null && earlierWithPct.length > 0 && smaller === earlierWithPct.length,
+    },
+    enough: window.length >= MIN_STABILITY_MEASUREMENTS,
+  };
+}
+
 export interface FunctionSummary {
   name: string;
   latest: FunctionRow;
@@ -395,9 +545,11 @@ export interface FunctionSummary {
   // The function's last TREND_WINDOW measurements (snapshots that contain it), oldest first. A
   // snapshot that repeats its name has unknown values there, so the trend line shows a gap.
   recent: FunctionRow[];
+  // How stable its CPU instructions are over the last measurements (see functionStability).
+  stability: FunctionStability;
 }
 
-export function functionSummaries(snapshots: Snapshot[]): FunctionSummary[] {
+export function functionSummaries(snapshots: Snapshot[], base: ChangeBase = PREVIOUS_BASE): FunctionSummary[] {
   if (snapshots.length === 0) return [];
   const names: string[] = [];
   for (const snapshot of [...snapshots].reverse()) {
@@ -408,10 +560,10 @@ export function functionSummaries(snapshots: Snapshot[]): FunctionSummary[] {
   const latestNames = new Set(snapshots[snapshots.length - 1].functions.map(f => f.name));
   return names.map(name => {
     // A function whose name was repeated in every snapshot that has it shows its latest repeated row.
-    const rows = functionHistory(snapshots, name).filter(r => r.present || r.repeated);
+    const rows = functionHistory(snapshots, name, base).filter(r => r.present || r.repeated);
     const measured = rows.filter(r => r.present);
     const latest = measured.length > 0 ? measured[measured.length - 1] : rows[rows.length - 1];
-    return { name, latest, inLatestSnapshot: latestNames.has(name), recent: rows.slice(-TREND_WINDOW) };
+    return { name, latest, inLatestSnapshot: latestNames.has(name), recent: rows.slice(-TREND_WINDOW), stability: functionStability(snapshots, name) };
   });
 }
 

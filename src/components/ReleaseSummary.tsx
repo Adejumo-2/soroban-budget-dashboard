@@ -67,7 +67,7 @@ function ReleaseSummary({ snapshots, sourceKey }: ReleaseSummaryProps) {
 
       {from < to ? (
         <>
-          <pre aria-label="Release summary text" className="text-[11px] text-[#00ff9d]/90 whitespace-pre-wrap break-words border border-[#00ff9d]/20 p-3 mb-2">
+          <pre role="group" aria-label="Release summary text" className="text-[11px] text-[#00ff9d]/90 whitespace-pre-wrap break-words border border-[#00ff9d]/20 p-3 mb-2">
             {text}
           </pre>
           <CopyActions options={[{ label: 'Markdown', description: 'Copy the release summary as Markdown', text: () => text }]} prefix="Copy summary as" />

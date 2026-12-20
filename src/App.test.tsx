@@ -3,6 +3,7 @@ import type { ComponentProps } from 'react';
 import { act, createEvent, render, screen, fireEvent, within, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { HELP } from './metricHelp';
 import App from './App';
 import * as api from './api';
 import type { Snapshot, SnapshotFunction, SnapshotHistory } from './api';
@@ -86,7 +87,7 @@ describe('Dashboard App UI Component', () => {
     // An unresolved promise keeps the page in its loading state.
     fetchHistory.mockReturnValue(new Promise(() => {}));
     render(<App />);
-    expect(screen.getByText(/Establishing connection/i)).toBeInTheDocument();
+    expect(screen.getByText(/Loading the data/i)).toBeInTheDocument();
   });
 
   it('displays an error message when data fetching fails', async () => {
@@ -95,7 +96,7 @@ describe('Dashboard App UI Component', () => {
 
     render(<App />);
 
-    expect(await screen.findByText('CRITICAL SYSTEM ERROR')).toBeInTheDocument();
+    expect(await screen.findByText('The data could not be loaded')).toBeInTheDocument();
     expect(screen.getByText(errorMsg)).toBeInTheDocument();
   });
 
@@ -107,10 +108,10 @@ describe('Dashboard App UI Component', () => {
 
     render(<App />);
 
-    expect(await screen.findByText('RATE_LIMITED')).toBeInTheDocument();
+    expect(await screen.findByText('Too many requests')).toBeInTheDocument();
     expect(screen.getByText('The data source is rate-limiting requests (HTTP 403).')).toBeInTheDocument();
-    expect(screen.getByText('RATE_LIMITED').parentElement).toHaveTextContent('Try again after 2026-10-27 13:00:00 UTC');
-    expect(screen.queryByText('CRITICAL SYSTEM ERROR')).not.toBeInTheDocument();
+    expect(screen.getByText('Too many requests').parentElement).toHaveTextContent('Try again after 2026-10-27 13:00:00 UTC');
+    expect(screen.queryByText('The data could not be loaded')).not.toBeInTheDocument();
   });
 
   it('shows the empty state when the history has no snapshots', async () => {
@@ -118,7 +119,7 @@ describe('Dashboard App UI Component', () => {
 
     render(<App />);
 
-    expect(await screen.findByText('NO_DATA_STREAM')).toBeInTheDocument();
+    expect(await screen.findByText('No snapshots')).toBeInTheDocument();
   });
 
   it('renders a one-snapshot history as a single snapshot with its guide', async () => {
@@ -129,23 +130,23 @@ describe('Dashboard App UI Component', () => {
 
     render(<App />);
 
-    expect(await screen.findByText('RESOURCE_TELEMETRY')).toBeInTheDocument();
-    expect(screen.getByText('SYS.REGRESSION_STATE')).toBeInTheDocument();
+    expect(await screen.findByText('Resource use')).toBeInTheDocument();
+    expect(screen.getByText('Regression status')).toBeInTheDocument();
     expect(screen.getByText('Not enough snapshots')).toBeInTheDocument();
     expect(screen.queryByText('Clear')).not.toBeInTheDocument();
     expect(screen.getByText(/Needs two snapshots to compare/)).toBeInTheDocument();
     expect(screen.getByRole('note', { name: 'Single snapshot' })).toHaveTextContent('one measurement, not a history');
     expect(screen.getByRole('note', { name: 'Single snapshot' })).toHaveTextContent('history-branch');
-    expect(screen.getByText('SYS.LATEST_COMMIT').parentElement?.parentElement).toHaveTextContent('abc1234');
+    expect(screen.getByRole('heading', { name: 'Latest commit' }).parentElement?.parentElement).toHaveTextContent('abc1234');
 
     const picker = screen.getByRole('combobox', { name: /Function/i });
-    expect(picker).toHaveValue('All functions (aggregate)');
+    expect(picker).toHaveValue('All functions together');
     fireEvent.focus(picker);
-    expect(screen.getByRole('option', { name: 'All functions (aggregate)' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'All functions together' })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'mint' })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'burn' })).toBeInTheDocument();
 
-    expect(screen.getByText('Active')).toBeInTheDocument();
+    expect(screen.getByText('functions')).toBeInTheDocument();
   });
 
   it('drops the single-snapshot guide and shows Clear once there is a history', async () => {
@@ -160,6 +161,129 @@ describe('Dashboard App UI Component', () => {
     expect(await screen.findByText('Clear')).toBeInTheDocument();
     expect(screen.queryByRole('note', { name: 'Single snapshot' })).not.toBeInTheDocument();
     expect(screen.queryByText('Not enough snapshots')).not.toBeInTheDocument();
+  });
+
+  describe('keyboard shortcuts', () => {
+    const history = () => ({
+      snapshots: [snapshot('aaaaaaa', [fn('mint', 100), fn('burn', 50)]), snapshot('bbbbbbb', [fn('mint', 100), fn('burn', 50)])],
+    });
+    const key = (k: string, target: Element = document.body) => fireEvent.keyDown(target, { key: k });
+    const picked = () => (screen.getByRole('combobox', { name: 'Function:' }) as HTMLInputElement).placeholder;
+
+    it('moves between functions and back to all', async () => {
+      fetchHistory.mockResolvedValue(history());
+      render(<App />);
+      await screen.findByText('Regression status');
+      const first = picked();
+
+      key('j');
+      await waitFor(() => expect(picked()).toBe('mint'));
+      key('j');
+      await waitFor(() => expect(picked()).toBe('burn'));
+      key('k');
+      await waitFor(() => expect(picked()).toBe('mint'));
+      key('a');
+      await waitFor(() => expect(picked()).toBe(first));
+    });
+
+    it('focuses the source field and the function search', async () => {
+      fetchHistory.mockResolvedValue(history());
+      render(<App />);
+      await screen.findByText('Regression status');
+
+      key('u');
+      expect(screen.getByRole('combobox', { name: 'Data source URL' })).toHaveFocus();
+      // Typing in the field types; it is not a shortcut.
+      key('j', screen.getByRole('combobox', { name: 'Data source URL' }));
+      expect(screen.getByRole('combobox', { name: 'Data source URL' })).toHaveFocus();
+      key('/', document.body);
+      expect(screen.getByRole('combobox', { name: 'Function:' })).toHaveFocus();
+    });
+
+    it('opens the help window with ?, keeps focus inside, and returns it on Escape', async () => {
+      fetchHistory.mockResolvedValue(history());
+      render(<App />);
+      await screen.findByText('Regression status');
+      const opener = screen.getByRole('button', { name: /SHORTCUTS/ });
+      opener.focus();
+
+      key('?', opener);
+      const dialog = screen.getByRole('dialog', { name: 'Keyboard shortcuts' });
+      const close = within(dialog).getByRole('button', { name: 'Close' });
+      const toggle = within(dialog).getByRole('checkbox', { name: 'Use keyboard shortcuts' });
+      expect(close).toHaveFocus();
+      expect(dialog).toHaveTextContent('Next function');
+
+      fireEvent.keyDown(close, { key: 'Tab' });
+      expect(toggle).toHaveFocus();
+      fireEvent.keyDown(toggle, { key: 'Tab', shiftKey: true });
+      expect(close).toHaveFocus();
+      // Shortcuts do not act behind the open window.
+      key('j', close);
+      expect(picked()).not.toBe('mint');
+
+      fireEvent.keyDown(close, { key: 'Escape' });
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(opener).toHaveFocus();
+    });
+
+    it('can be turned off, which is remembered, and the button still opens the help', async () => {
+      fetchHistory.mockResolvedValue(history());
+      const { unmount } = render(<App />);
+      await screen.findByText('Regression status');
+      fireEvent.click(screen.getByRole('button', { name: /SHORTCUTS/ }));
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Use keyboard shortcuts' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+
+      key('j');
+      key('?');
+      expect(picked()).not.toBe('mint');
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+      unmount();
+      render(<App />);
+      await screen.findByText('Regression status');
+      key('j');
+      expect(picked()).not.toBe('mint');
+      fireEvent.click(screen.getByRole('button', { name: /SHORTCUTS/ }));
+      expect(screen.getByRole('checkbox', { name: 'Use keyboard shortcuts' })).not.toBeChecked();
+    });
+  });
+
+  describe('print summary', () => {
+    it('names the sample data, the network, the latest commit and the time of printing', async () => {
+      fetchHistory.mockResolvedValue({ snapshots: [snapshot('aaaaaaa', [fn('mint', 100)]), snapshot('bbbbbbb1234', [fn('mint', 100)])] });
+      render(<App />);
+
+      const summary = (await screen.findByText('Budget Gate cost report')).parentElement!;
+      expect(summary).toHaveClass('hidden');
+      expect(summary).toHaveTextContent('Sample data: built-in examples, not measurements of any contract');
+      expect(summary).toHaveTextContent('Networktestnet');
+      expect(summary).toHaveTextContent('Latest commitbbbbbbb1234');
+      expect(summary).toHaveTextContent('Printed');
+    });
+
+    it('names the applied source, an unknown network and the time printing starts', async () => {
+      fetchHistory.mockResolvedValue({ snapshots: [{ ...snapshot('', [fn('mint', 100)]), generated_at: '' }] });
+      render(<App />);
+      await screen.findByText('Budget Gate cost report');
+      fireEvent.change(screen.getByPlaceholderText('Data source URL'), { target: { value: 'github://acme/vault/main/history.json' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh Data' }));
+
+      await waitFor(() =>
+        expect(screen.getByText('Budget Gate cost report').parentElement!).toHaveTextContent('Sourcegithub://acme/vault/main/history.json'),
+      );
+      const summary = screen.getByText('Budget Gate cost report').parentElement!;
+      expect(summary).toHaveTextContent('Networknot recorded');
+      expect(summary).toHaveTextContent('Latest commitnot recorded');
+
+      const printedAt = new Date(Date.UTC(2026, 11, 19, 9, 30));
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(printedAt);
+      act(() => { window.dispatchEvent(new Event('beforeprint')); });
+      vi.useRealTimers();
+      expect(summary).toHaveTextContent(`Printed${printedAt.toLocaleString()}`);
+    });
   });
 
   it('labels the built-in history as sample data, with no demo button or sync badge', async () => {
@@ -180,10 +304,10 @@ describe('Dashboard App UI Component', () => {
     render(<App />);
     await screen.findByRole('note', { name: 'Sample data' });
 
-    fireEvent.change(screen.getByPlaceholderText('DATASOURCE_URL'), { target: { value: 'https://example.test/history.json' } });
+    fireEvent.change(screen.getByPlaceholderText('Data source URL'), { target: { value: 'https://example.test/history.json' } });
     fireEvent.click(screen.getByRole('button', { name: 'Refresh Data' }));
 
-    await screen.findByText('RESOURCE_TELEMETRY');
+    await screen.findByText('Resource use');
     expect(fetchHistory).toHaveBeenLastCalledWith('https://example.test/history.json');
     expect(screen.queryByRole('note', { name: 'Sample data' })).not.toBeInTheDocument();
   });
@@ -194,11 +318,11 @@ describe('Dashboard App UI Component', () => {
     fetchHistory.mockResolvedValue({ snapshots: [snapshot('abc1234', [fn('mint', 100)])] });
 
     render(<App />);
-    await screen.findByText('RESOURCE_TELEMETRY');
+    await screen.findByText('Resource use');
     const rendersBefore = chartRender.mock.calls.length;
     expect(rendersBefore).toBeGreaterThan(0);
 
-    const input = screen.getByPlaceholderText('DATASOURCE_URL') as HTMLInputElement;
+    const input = screen.getByPlaceholderText('Data source URL') as HTMLInputElement;
     for (const ch of 'https://raw.githubusercontent.com/o/r/budgetgate-history/history.json') {
       fireEvent.change(input, { target: { value: input.value + ch } });
     }
@@ -304,7 +428,8 @@ describe('Dashboard App UI Component', () => {
 
       fireEvent.click(screen.getByRole('button', { name: '% change' }));
 
-      expect(screen.queryByRole('group', { name: /axis/i })).not.toBeInTheDocument();
+      // The horizontal axis (#238) is not a vertical-axis choice.
+      expect(screen.queryAllByRole('group', { name: /axis/i }).filter(g => g.getAttribute('aria-label') !== 'Horizontal axis')).toHaveLength(0);
     });
 
     it('gives each compared metric its own switch, and the all-charts switch reaches them', async () => {
@@ -352,7 +477,7 @@ describe('Dashboard App UI Component', () => {
 
   describe('regression offenders', () => {
     function regressionCard() {
-      return screen.getByText('SYS.REGRESSION_STATE').closest('.glass-panel') as HTMLElement;
+      return screen.getByText('Regression status').closest('.glass-panel') as HTMLElement;
     }
 
     it('lists the functions driving Regression Detected with their before → after metrics and opens a history', async () => {
@@ -366,7 +491,7 @@ describe('Dashboard App UI Component', () => {
 
       expect(await screen.findByText('Regression Detected')).toBeInTheDocument();
       const card = regressionCard();
-      expect(card).toHaveTextContent('Monitors all 5 metrics for >10% rises or any rise from 0.');
+      expect(card).toHaveTextContent('Flags a rise of more than 10% in any of the five metrics, or any rise from 0, since the previous snapshot.');
       const list = within(card).getByRole('list', { name: 'Functions with a regression' });
       expect(within(list).getAllByRole('listitem').map(item => item.textContent)).toEqual([
         'mint CPU instructions 291,573 → 449,005 (+54%)',
@@ -446,19 +571,19 @@ describe('Dashboard App UI Component', () => {
 
   describe('refresh and fetch time', () => {
     function applyUrl(url: string) {
-      fireEvent.change(screen.getByPlaceholderText('DATASOURCE_URL'), { target: { value: url } });
+      fireEvent.change(screen.getByPlaceholderText('Data source URL'), { target: { value: url } });
       fireEvent.click(screen.getByRole('button', { name: 'Refresh Data' }));
     }
 
     it('reloads when the same URL is applied again', async () => {
       fetchHistory.mockResolvedValue({ snapshots: [snapshot('abc1234', [fn('mint', 100)])] });
       render(<App />);
-      await screen.findByText('RESOURCE_TELEMETRY');
+      await screen.findByText('Resource use');
 
       applyUrl('https://example.test/history.json');
-      await screen.findByText('RESOURCE_TELEMETRY');
+      await screen.findByText('Resource use');
       applyUrl('https://example.test/history.json');
-      await screen.findByText('RESOURCE_TELEMETRY');
+      await screen.findByText('Resource use');
 
       expect(fetchHistory.mock.calls.map(c => c[0])).toEqual(['', 'https://example.test/history.json', 'https://example.test/history.json']);
     });
@@ -470,7 +595,7 @@ describe('Dashboard App UI Component', () => {
       vi.mocked(api.githubFetchInfo).mockReturnValue({ fetchedAt, freshUntil });
       fetchHistory.mockResolvedValue({ snapshots: [snapshot('abc1234', [fn('mint', 100)])] });
       render(<App />);
-      await screen.findByText('RESOURCE_TELEMETRY');
+      await screen.findByText('Resource use');
       expect(screen.queryByRole('status', { name: 'Fetch time' })).not.toBeInTheDocument();
 
       applyUrl('github://o/r/budgetgate-history/history.json');
@@ -491,11 +616,11 @@ describe('Dashboard App UI Component', () => {
     async function refreshWithMintOpen() {
       fetchHistory.mockResolvedValue(two(101));
       render(<App />);
-      await screen.findByText('RESOURCE_TELEMETRY');
+      await screen.findByText('Resource use');
       applyUrl(url);
       fireEvent.click(await screen.findByRole('checkbox', { name: 'mint' }));
       expect(screen.queryByRole('note', { name: 'Sample data' })).not.toBeInTheDocument();
-      const page = screen.getByText('RESOURCE_TELEMETRY');
+      const page = screen.getByText('Resource use');
 
       const answer = {} as { resolve: (history: SnapshotHistory) => void; reject: (error: Error) => void };
       fetchHistory.mockReturnValue(new Promise((resolve, reject) => { Object.assign(answer, { resolve, reject }); }));
@@ -503,7 +628,7 @@ describe('Dashboard App UI Component', () => {
       expect(screen.getByRole('status', { name: 'Refresh' })).toHaveTextContent('Refreshing...');
       expect(screen.queryByText(/Establishing connection/)).not.toBeInTheDocument();
       // The same element, not a new one: the page was not rebuilt, so it keeps its scroll position.
-      expect(screen.getByText('RESOURCE_TELEMETRY')).toBe(page);
+      expect(screen.getByText('Resource use')).toBe(page);
       return { answer, page };
     }
 
@@ -514,7 +639,7 @@ describe('Dashboard App UI Component', () => {
       await waitFor(() => expect(screen.getByRole('table')).toHaveTextContent('104'));
       expect(screen.getByRole('checkbox', { name: 'mint' })).toBeChecked();
       expect(screen.getByRole('status', { name: 'Refresh' })).toBeEmptyDOMElement();
-      expect(screen.getByText('RESOURCE_TELEMETRY')).toBe(page);
+      expect(screen.getByText('Resource use')).toBe(page);
     });
 
     it('keeps the old data when a refresh fails, with the reason and its time', async () => {
@@ -524,10 +649,10 @@ describe('Dashboard App UI Component', () => {
       const alert = await screen.findByRole('alert', { name: 'Refresh failed' });
       expect(alert).toHaveTextContent('Failed to fetch history: HTTP 500');
       expect(alert).toHaveTextContent(/This is still the data loaded at .*\d/);
-      expect(screen.getByText('RESOURCE_TELEMETRY')).toBe(page);
+      expect(screen.getByText('Resource use')).toBe(page);
       expect(screen.getByRole('checkbox', { name: 'mint' })).toBeChecked();
       expect(screen.getByRole('table')).toHaveTextContent('101');
-      expect(screen.queryByText('CRITICAL SYSTEM ERROR')).not.toBeInTheDocument();
+      expect(screen.queryByText('The data could not be loaded')).not.toBeInTheDocument();
     });
 
     it('drops the old data at once when the source changes', async () => {
@@ -535,9 +660,9 @@ describe('Dashboard App UI Component', () => {
       fetchHistory.mockRejectedValue(new Error('gone'));
       applyUrl('https://example.test/other.json');
 
-      expect(screen.queryByText('RESOURCE_TELEMETRY')).not.toBeInTheDocument();
-      expect(screen.getByText(/Establishing connection/)).toBeInTheDocument();
-      expect(await screen.findByText('CRITICAL SYSTEM ERROR')).toBeInTheDocument();
+      expect(screen.queryByText('Resource use')).not.toBeInTheDocument();
+      expect(screen.getByText(/Loading the data/)).toBeInTheDocument();
+      expect(await screen.findByText('The data could not be loaded')).toBeInTheDocument();
       expect(screen.queryByRole('alert', { name: 'Refresh failed' })).not.toBeInTheDocument();
     });
   });
@@ -577,9 +702,9 @@ describe('Dashboard App UI Component', () => {
     ])('labels a loaded file that is marked as $kind', async ({ kind, label }) => {
       fetchHistory.mockResolvedValue({ snapshots: [snapshot('aaaaaaa', [fn('mint', 100)])] });
       render(<App />);
-      await screen.findByText('RESOURCE_TELEMETRY');
+      await screen.findByText('Resource use');
       fetchHistory.mockResolvedValue({ dashboard_note: { not_measured: kind }, snapshots: [snapshot('bbbbbbb', [fn('mint', 100)])] });
-      fireEvent.change(screen.getByPlaceholderText('DATASOURCE_URL'), { target: { value: 'https://example.test/h.json' } });
+      fireEvent.change(screen.getByPlaceholderText('Data source URL'), { target: { value: 'https://example.test/h.json' } });
       fireEvent.click(screen.getByRole('button', { name: 'Refresh Data' }));
 
       await screen.findAllByText('bbbbbbb');
@@ -815,7 +940,7 @@ describe('Dashboard App UI Component', () => {
 
       const listbox = screen.getByRole('listbox', { name: 'Functions' });
       expect(within(listbox).getAllByRole('option').map(option => option.textContent)).toEqual([
-        'All functions (aggregate)',
+        'All functions together',
         'alpha2',
         'alpha10',
         'Mint',
@@ -903,7 +1028,7 @@ describe('Dashboard App UI Component', () => {
     it('draws one chart per metric with the selected functions, and a history table for each', async () => {
       fetchHistory.mockResolvedValue(history);
       render(<App />);
-      await screen.findByText('RESOURCE_TELEMETRY');
+      await screen.findByText('Resource use');
 
       compare('swap');
       compare('deposit');
@@ -924,7 +1049,7 @@ describe('Dashboard App UI Component', () => {
     it('allows at most five functions at once', async () => {
       fetchHistory.mockResolvedValue(history);
       render(<App />);
-      await screen.findByText('RESOURCE_TELEMETRY');
+      await screen.findByText('Resource use');
 
       names.slice(0, 5).forEach(compare);
 
@@ -937,7 +1062,7 @@ describe('Dashboard App UI Component', () => {
     it('goes back to one function or to all as before', async () => {
       fetchHistory.mockResolvedValue(history);
       render(<App />);
-      await screen.findByText('RESOURCE_TELEMETRY');
+      await screen.findByText('Resource use');
 
       compare('mint');
       // One ticked function is the same view as picking it in the filter.
@@ -959,14 +1084,14 @@ describe('Dashboard App UI Component', () => {
     it('has no compare control for a single function', async () => {
       fetchHistory.mockResolvedValue({ snapshots: [snapshot('abc1234', [fn('mint', 100)])] });
       render(<App />);
-      await screen.findByText('RESOURCE_TELEMETRY');
+      await screen.findByText('Resource use');
       expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
     });
 
     it('the picker ticks and unticks the same selection as the compare ticks', async () => {
       fetchHistory.mockResolvedValue(history);
       render(<App />);
-      await screen.findByText('RESOURCE_TELEMETRY');
+      await screen.findByText('Resource use');
 
       pick('mint');
       expect(screen.getByRole('checkbox', { name: 'mint' })).toBeChecked();
@@ -996,7 +1121,7 @@ describe('Dashboard App UI Component', () => {
     it('shows a stacked chart per metric with all functions, and says what the total is', async () => {
       fetchHistory.mockResolvedValue(history);
       render(<App />);
-      await screen.findByText('RESOURCE_TELEMETRY');
+      await screen.findByText('Resource use');
       expect(screen.getByRole('button', { name: 'Total' })).toHaveAttribute('aria-pressed', 'true');
       expect(screen.queryByRole('note', { name: 'Stacked total' })).not.toBeInTheDocument();
 
@@ -1016,7 +1141,7 @@ describe('Dashboard App UI Component', () => {
     it('lists the functions grouped as other and opens the group', async () => {
       fetchHistory.mockResolvedValue(history);
       render(<App />);
-      await screen.findByText('RESOURCE_TELEMETRY');
+      await screen.findByText('Resource use');
       fireEvent.click(screen.getByRole('button', { name: 'By function' }));
 
       const cpu = screen.getByRole('region', { name: 'CPU instructions by function' });
@@ -1032,7 +1157,7 @@ describe('Dashboard App UI Component', () => {
     it('is only offered with all functions selected, and Total goes back to the sum', async () => {
       fetchHistory.mockResolvedValue(history);
       render(<App />);
-      await screen.findByText('RESOURCE_TELEMETRY');
+      await screen.findByText('Resource use');
       fireEvent.click(screen.getByRole('button', { name: 'By function' }));
 
       const picker = screen.getByRole('combobox', { name: /Function/i });
@@ -1074,6 +1199,25 @@ describe('Dashboard App UI Component', () => {
       expect(rows[0]).toHaveTextContent('not recorded');
     });
 
+    it('shows how stable each cost is, and says when there are too few measurements', async () => {
+      fetchHistory.mockResolvedValueOnce({
+        snapshots: [snapshot('c000001', [fn('mint', 100)]), snapshot('c000002', [fn('mint', 110)])],
+      });
+      const { unmount } = render(<App />);
+      let table = await screen.findByRole('region', { name: 'Functions' });
+      expect(within(table).getAllByRole('row')[1]).toHaveTextContent('Too few measurements (2 of 3 needed)');
+      unmount();
+
+      fetchHistory.mockResolvedValueOnce({
+        snapshots: [100, 110, 105, 200].map((cpu, i) => snapshot(`c00000${i}`, [fn('mint', cpu)])),
+      });
+      render(<App />);
+      table = await screen.findByRole('region', { name: 'Functions' });
+      const row = within(table).getAllByRole('row')[1];
+      expect(row).toHaveTextContent('Changed in 3 of 3 steps between measurements');
+      expect(row).toHaveTextContent('larger than any of the last 2 changes');
+    });
+
     it('opens a function history from the table and returns to all functions', async () => {
       fetchHistory.mockResolvedValue(history);
       render(<App />);
@@ -1091,7 +1235,7 @@ describe('Dashboard App UI Component', () => {
 
       fireEvent.click(screen.getByRole('button', { name: 'All functions' }));
       expect(screen.getByRole('region', { name: 'Functions' })).toBeInTheDocument();
-      expect(screen.getByRole('combobox', { name: /Function/i })).toHaveValue('All functions (aggregate)');
+      expect(screen.getByRole('combobox', { name: /Function/i })).toHaveValue('All functions together');
     });
 
     it('shows the history when a function is picked in the filter', async () => {
@@ -1115,13 +1259,13 @@ describe('Dashboard App UI Component', () => {
 
       const row = within(await screen.findByRole('region', { name: 'Functions' })).getAllByRole('row')[1];
       expect(row).toHaveTextContent('mintnot recorded');
-      expect(screen.getByText('SYS.LATEST_COMMIT').parentElement?.parentElement).toHaveTextContent('not recorded');
+      expect(screen.getByRole('heading', { name: 'Latest commit' }).parentElement?.parentElement).toHaveTextContent('not recorded');
     });
   });
 
   describe('commit links', () => {
     function applyUrl(url: string) {
-      fireEvent.change(screen.getByPlaceholderText('DATASOURCE_URL'), { target: { value: url } });
+      fireEvent.change(screen.getByPlaceholderText('Data source URL'), { target: { value: url } });
       fireEvent.click(screen.getByRole('button', { name: 'Refresh Data' }));
     }
 
@@ -1136,7 +1280,7 @@ describe('Dashboard App UI Component', () => {
         ],
       });
       render(<App />);
-      await screen.findByText('RESOURCE_TELEMETRY');
+      await screen.findByText('Resource use');
 
       applyUrl(url);
       const table = await screen.findByRole('region', { name: 'Functions' });
@@ -1163,7 +1307,7 @@ describe('Dashboard App UI Component', () => {
         ],
       });
       render(<App />);
-      await screen.findByText('RESOURCE_TELEMETRY');
+      await screen.findByText('Resource use');
 
       applyUrl('https://example.test/history.json');
       const table = await screen.findByRole('region', { name: 'Functions' });
@@ -1177,7 +1321,7 @@ describe('Dashboard App UI Component', () => {
     it('keeps an empty SHA as plain "not recorded" text', async () => {
       fetchHistory.mockResolvedValue({ snapshots: [snapshot('', [fn('mint', 100)])] });
       render(<App />);
-      await screen.findByText('RESOURCE_TELEMETRY');
+      await screen.findByText('Resource use');
 
       applyUrl('github://BudgetGate/budgetgate-action-test/budgetgate-history/history.json');
       const table = await screen.findByRole('region', { name: 'Functions' });
@@ -1227,7 +1371,7 @@ describe('Dashboard App UI Component', () => {
         ],
       });
       render(<App />);
-      await screen.findByText('RESOURCE_TELEMETRY');
+      await screen.findByText('Resource use');
 
       const { csv, filename } = await downloadCsv();
 
@@ -1247,9 +1391,9 @@ describe('Dashboard App UI Component', () => {
         ],
       });
       render(<App />);
-      await screen.findByText('RESOURCE_TELEMETRY');
+      await screen.findByText('Resource use');
 
-      fireEvent.change(screen.getByPlaceholderText('DATASOURCE_URL'), { target: { value: 'github://BudgetGate/budgetgate-action-test/budgetgate-history/history.json' } });
+      fireEvent.change(screen.getByPlaceholderText('Data source URL'), { target: { value: 'github://BudgetGate/budgetgate-action-test/budgetgate-history/history.json' } });
       fireEvent.click(screen.getByRole('button', { name: 'Refresh Data' }));
       const picker = await screen.findByRole('combobox', { name: /Function/i });
       fireEvent.focus(picker);
@@ -1276,7 +1420,7 @@ describe('Dashboard App UI Component', () => {
         ],
       });
       render(<App />);
-      await screen.findByText('RESOURCE_TELEMETRY');
+      await screen.findByText('Resource use');
 
       const cpu = screen.getByRole('region', { name: 'CPU instructions' });
       expect(within(cpu).getByRole('button', { name: 'Download CPU instructions chart as PNG' })).toBeInTheDocument();
@@ -1289,7 +1433,7 @@ describe('Dashboard App UI Component', () => {
 
   describe('recent data sources', () => {
     function applyUrl(url: string) {
-      fireEvent.change(screen.getByPlaceholderText('DATASOURCE_URL'), { target: { value: url } });
+      fireEvent.change(screen.getByPlaceholderText('Data source URL'), { target: { value: url } });
       fireEvent.click(screen.getByRole('button', { name: 'Refresh Data' }));
     }
 
@@ -1297,9 +1441,9 @@ describe('Dashboard App UI Component', () => {
       const url = 'https://example.test/history.json';
       fetchHistory.mockResolvedValue({ snapshots: [snapshot('abc1234', [fn('mint', 100)])] });
       render(<App />);
-      await screen.findByText('RESOURCE_TELEMETRY');
+      await screen.findByText('Resource use');
 
-      const input = screen.getByPlaceholderText('DATASOURCE_URL');
+      const input = screen.getByPlaceholderText('Data source URL');
       fireEvent.focus(input);
       expect(screen.queryByRole('listbox', { name: 'Recent data sources' })).not.toBeInTheDocument();
 
@@ -1320,13 +1464,13 @@ describe('Dashboard App UI Component', () => {
     it('does not remember a source that failed to load', async () => {
       fetchHistory.mockResolvedValueOnce({ snapshots: [snapshot('abc1234', [fn('mint', 100)])] });
       render(<App />);
-      await screen.findByText('RESOURCE_TELEMETRY');
+      await screen.findByText('Resource use');
 
       fetchHistory.mockRejectedValueOnce(new Error('Failed to fetch history: HTTP 404'));
       applyUrl('https://example.test/missing.json');
-      await screen.findByText('CRITICAL SYSTEM ERROR');
+      await screen.findByText('The data could not be loaded');
 
-      fireEvent.focus(screen.getByPlaceholderText('DATASOURCE_URL'));
+      fireEvent.focus(screen.getByPlaceholderText('Data source URL'));
       expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
       expect(window.localStorage.getItem(RECENT_SOURCES_KEY)).toBeNull();
     });
@@ -1337,9 +1481,9 @@ describe('Dashboard App UI Component', () => {
       window.localStorage.setItem(RECENT_SOURCES_KEY, JSON.stringify([first, second]));
       fetchHistory.mockResolvedValue({ snapshots: [snapshot('abc1234', [fn('mint', 100)])] });
       render(<App />);
-      await screen.findByText('RESOURCE_TELEMETRY');
+      await screen.findByText('Resource use');
 
-      const input = screen.getByPlaceholderText('DATASOURCE_URL');
+      const input = screen.getByPlaceholderText('Data source URL');
       fireEvent.focus(input);
       expect(input).toHaveAttribute('aria-expanded', 'true');
       expect(input).toHaveAttribute('aria-autocomplete', 'list');
@@ -1373,9 +1517,9 @@ describe('Dashboard App UI Component', () => {
       window.localStorage.setItem(RECENT_SOURCES_KEY, JSON.stringify([first, second]));
       fetchHistory.mockResolvedValue({ snapshots: [snapshot('abc1234', [fn('mint', 100)])] });
       render(<App />);
-      await screen.findByText('RESOURCE_TELEMETRY');
+      await screen.findByText('Resource use');
 
-      fireEvent.focus(screen.getByPlaceholderText('DATASOURCE_URL'));
+      fireEvent.focus(screen.getByPlaceholderText('Data source URL'));
       fireEvent.click(screen.getByRole('button', { name: `Remove ${first}` }));
 
       expect(screen.queryByRole('option', { name: first })).not.toBeInTheDocument();
@@ -1393,13 +1537,13 @@ describe('Dashboard App UI Component', () => {
     ])('loads but does not store $name', async ({ url }) => {
       fetchHistory.mockResolvedValue({ snapshots: [snapshot('abc1234', [fn('mint', 100)])] });
       render(<App />);
-      await screen.findByText('RESOURCE_TELEMETRY');
+      await screen.findByText('Resource use');
 
       applyUrl(url);
       await waitFor(() => expect(fetchHistory).toHaveBeenLastCalledWith(url));
-      await waitFor(() => expect(screen.queryByText(/Establishing connection/)).not.toBeInTheDocument());
+      await waitFor(() => expect(screen.queryByText(/Loading the data/)).not.toBeInTheDocument());
 
-      fireEvent.focus(screen.getByPlaceholderText('DATASOURCE_URL'));
+      fireEvent.focus(screen.getByPlaceholderText('Data source URL'));
       expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
       expect(window.localStorage.getItem(RECENT_SOURCES_KEY)).toBeNull();
     });
@@ -1412,20 +1556,20 @@ describe('Dashboard App UI Component', () => {
         const url = 'https://example.test/history.json';
         fetchHistory.mockResolvedValue({ snapshots: [snapshot('abc1234', [fn('mint', 100)])] });
         render(<App />);
-        await screen.findByText('RESOURCE_TELEMETRY');
+        await screen.findByText('Resource use');
 
         applyUrl(url);
         await waitFor(() => expect(fetchHistory).toHaveBeenLastCalledWith(url));
-        expect(screen.getByText('RESOURCE_TELEMETRY')).toBeInTheDocument();
+        expect(screen.getByText('Resource use')).toBeInTheDocument();
 
-        const input = screen.getByPlaceholderText('DATASOURCE_URL');
+        const input = screen.getByPlaceholderText('Data source URL');
         await waitFor(() => {
           fireEvent.focus(input);
           expect(screen.getByRole('option', { name: url })).toBeInTheDocument();
         });
         fireEvent.click(screen.getByRole('button', { name: `Remove ${url}` }));
         expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
-        expect(screen.getByText('RESOURCE_TELEMETRY')).toBeInTheDocument();
+        expect(screen.getByText('Resource use')).toBeInTheDocument();
       } finally {
         getItem.mockRestore();
         setItem.mockRestore();
@@ -1458,21 +1602,21 @@ describe('Dashboard App UI Component', () => {
       expect(await screen.findByRole('status', { name: 'Visible range' })).toHaveTextContent('Showing all 4 snapshots.');
       expect(screen.getByRole('button', { name: 'Show whole history' })).toBeDisabled();
       expect(screen.getByRole('region', { name: 'History range' })).toHaveTextContent('Trend alerts, status cards and tables always use the whole history.');
-      expect(cpuSummary()).toHaveTextContent('CPU_INSTRUCTIONS: 0 instructions at aaaaaaa, 100 instructions at ddddddd.');
+      expect(cpuSummary()).toHaveTextContent('CPU instructions: 0 instructions at aaaaaaa, 100 instructions at ddddddd.');
     });
 
     it('zooms every chart into the chosen section and resets it', async () => {
       fetchHistory.mockResolvedValue(history);
       render(<App />);
-      await screen.findByText('RESOURCE_TELEMETRY');
+      await screen.findByText('Resource use');
 
       fireEvent.click(screen.getByRole('button', { name: 'Select snapshots 2 to 3' }));
 
       expect(screen.getByRole('status', { name: 'Visible range' })).toHaveTextContent('Showing 2 of 4 snapshots, bbbbbbb to ccccccc.');
-      expect(cpuSummary()).toHaveTextContent('CPU_INSTRUCTIONS: 200 instructions at bbbbbbb, 250 instructions at ccccccc.');
+      expect(cpuSummary()).toHaveTextContent('CPU instructions: 200 instructions at bbbbbbb, 250 instructions at ccccccc.');
       expect(within(screen.getByRole('list', { name: 'Ledger bytes summary' })).getAllByRole('listitem')[0]).toHaveTextContent('at bbbbbbb');
       // The status card still reads the whole history.
-      expect(screen.getByText('SYS.LATEST_COMMIT').closest('.glass-panel')).toHaveTextContent('ddddddd');
+      expect(screen.getByRole('heading', { name: 'Latest commit' }).closest('.glass-panel')).toHaveTextContent('ddddddd');
 
       fireEvent.click(screen.getByRole('button', { name: 'Show whole history' }));
       expect(screen.getByRole('status', { name: 'Visible range' })).toHaveTextContent('Showing all 4 snapshots.');
@@ -1481,10 +1625,10 @@ describe('Dashboard App UI Component', () => {
     it('resets the section when another source is loaded', async () => {
       fetchHistory.mockResolvedValue(history);
       render(<App />);
-      await screen.findByText('RESOURCE_TELEMETRY');
+      await screen.findByText('Resource use');
       fireEvent.click(screen.getByRole('button', { name: 'Select snapshots 2 to 3' }));
 
-      fireEvent.change(screen.getByPlaceholderText('DATASOURCE_URL'), { target: { value: 'https://example.test/history.json' } });
+      fireEvent.change(screen.getByPlaceholderText('Data source URL'), { target: { value: 'https://example.test/history.json' } });
       fireEvent.click(screen.getByRole('button', { name: 'Refresh Data' }));
 
       expect(await screen.findByRole('status', { name: 'Visible range' })).toHaveTextContent('Showing all 4 snapshots.');
@@ -1499,36 +1643,36 @@ describe('Dashboard App UI Component', () => {
         ],
       });
       render(<App />);
-      await screen.findByText('RESOURCE_TELEMETRY');
+      await screen.findByText('Resource use');
 
       fireEvent.click(screen.getByRole('button', { name: '% change' }));
       expect(screen.getByRole('button', { name: '% change' })).toHaveAttribute('aria-pressed', 'true');
       // All functions: 400, 600, 750.
-      expect(cpuSummary()).toHaveTextContent('CPU_INSTRUCTIONS: +87.5% at ccccccc since aaaaaaa.');
+      expect(cpuSummary()).toHaveTextContent('CPU instructions: +87.5% at ccccccc since aaaaaaa.');
 
       const picker = screen.getByRole('combobox', { name: /Function/i });
       fireEvent.focus(picker);
       fireEvent.change(picker, { target: { value: 'mint' } });
       fireEvent.keyDown(picker, { key: 'Enter' });
       expect(screen.getByRole('button', { name: '% change' })).toHaveAttribute('aria-pressed', 'true');
-      expect(cpuSummary()).toHaveTextContent('CPU_INSTRUCTIONS: +25% at ccccccc since bbbbbbb.');
-      expect(screen.getByRole('region', { name: 'CPU instructions' })).toHaveTextContent('CPU_INSTRUCTIONS is measured from bbbbbbb, its first known non-zero value in this range.');
+      expect(cpuSummary()).toHaveTextContent('CPU instructions: +25% at ccccccc since bbbbbbb.');
+      expect(screen.getByRole('region', { name: 'CPU instructions' })).toHaveTextContent('CPU instructions is measured from bbbbbbb, its first known non-zero value in this range.');
       // Read and write bytes are 0 throughout in these snapshots.
-      expect(screen.getByRole('region', { name: 'Ledger bytes' })).toHaveTextContent('READ_BYTES is 0 at every known point, so it has no percent change.');
+      expect(screen.getByRole('region', { name: 'Ledger bytes' })).toHaveTextContent('Read bytes is 0 at every known point, so it has no percent change.');
 
       fireEvent.click(screen.getByRole('button', { name: 'Absolute' }));
-      expect(cpuSummary()).toHaveTextContent('CPU_INSTRUCTIONS: 0 instructions at aaaaaaa, 250 instructions at ccccccc.');
+      expect(cpuSummary()).toHaveTextContent('CPU instructions: 0 instructions at aaaaaaa, 250 instructions at ccccccc.');
     });
 
     it('measures percent change from the first snapshot of the chosen section', async () => {
       fetchHistory.mockResolvedValue(history);
       render(<App />);
-      await screen.findByText('RESOURCE_TELEMETRY');
+      await screen.findByText('Resource use');
 
       fireEvent.click(screen.getByRole('button', { name: '% change' }));
       fireEvent.click(screen.getByRole('button', { name: 'Select snapshots 2 to 3' }));
 
-      expect(cpuSummary()).toHaveTextContent('CPU_INSTRUCTIONS: +25% at ccccccc since bbbbbbb.');
+      expect(cpuSummary()).toHaveTextContent('CPU instructions: +25% at ccccccc since bbbbbbb.');
       expect(screen.getByRole('region', { name: 'CPU instructions' })).not.toHaveTextContent('is measured from');
     });
 
@@ -1542,7 +1686,7 @@ describe('Dashboard App UI Component', () => {
         ],
       });
       render(<App />);
-      await screen.findByText('RESOURCE_TELEMETRY');
+      await screen.findByText('Resource use');
 
       fireEvent.click(screen.getByRole('checkbox', { name: 'mint' }));
       fireEvent.click(screen.getByRole('checkbox', { name: 'burn' }));
@@ -1625,7 +1769,7 @@ describe('Dashboard App UI Component', () => {
     it('marks the rise of one function with a diamond, its percentage and a text description', async () => {
       fetchHistory.mockResolvedValue(history);
       render(<App />);
-      await screen.findByText('RESOURCE_TELEMETRY');
+      await screen.findByText('Resource use');
       fireEvent.click(screen.getByRole('checkbox', { name: 'mint' }));
 
       expect(cpuSummary()).toHaveTextContent('Rose by more than 10% since the previous measurement: ccccccc +25%.');
@@ -1808,7 +1952,7 @@ describe('Dashboard App UI Component', () => {
     it('hides the network filter when only one network is present', async () => {
       fetchHistory.mockResolvedValue({ snapshots: [snapshot('abc1234', [fn('mint', 100)])] });
       render(<App />);
-      await screen.findByText('RESOURCE_TELEMETRY');
+      await screen.findByText('Resource use');
       expect(screen.queryByLabelText(/^NETWORK:/i)).not.toBeInTheDocument();
     });
 
@@ -1820,14 +1964,14 @@ describe('Dashboard App UI Component', () => {
       expect(networkSelect).toHaveValue('mainnet');
       expect(screen.getByText(/2 snapshots on other networks hidden/i)).toBeInTheDocument();
       expect(screen.getByText('Needs two snapshots to compare.')).toBeInTheDocument();
-      expect(screen.getByText('SYS.LATEST_COMMIT').parentElement?.parentElement).toHaveTextContent('m111111');
+      expect(screen.getByRole('heading', { name: 'Latest commit' }).parentElement?.parentElement).toHaveTextContent('m111111');
       expect(screen.getByRole('option', { name: /testnet \(2 snapshots, last/i })).toBeInTheDocument();
       expect(screen.getByRole('option', { name: /mainnet \(1 snapshot, last/i })).toBeInTheDocument();
 
       fireEvent.change(networkSelect, { target: { value: 'testnet' } });
       expect(networkSelect).toHaveValue('testnet');
       expect(screen.getByText(/1 snapshot on other networks hidden/i)).toBeInTheDocument();
-      expect(screen.getByText('SYS.LATEST_COMMIT').parentElement?.parentElement).toHaveTextContent('t222222');
+      expect(screen.getByRole('heading', { name: 'Latest commit' }).parentElement?.parentElement).toHaveTextContent('t222222');
       expect(screen.queryByText('Needs two snapshots to compare.')).not.toBeInTheDocument();
     });
 
@@ -1839,7 +1983,7 @@ describe('Dashboard App UI Component', () => {
         ],
       });
       render(<App />);
-      await screen.findByText('RESOURCE_TELEMETRY');
+      await screen.findByText('Resource use');
       expect(screen.queryByLabelText(/^NETWORK:/i)).not.toBeInTheDocument();
     });
 
@@ -1877,13 +2021,13 @@ describe('Dashboard App UI Component', () => {
 
       // Reloading the same source keeps testnet selected.
       fireEvent.click(screen.getByRole('button', { name: 'Refresh Data' }));
-      await screen.findByText('RESOURCE_TELEMETRY');
+      await screen.findByText('Resource use');
       expect(screen.getByLabelText(/^NETWORK:/i)).toHaveValue('testnet');
 
       // Opening a new source resets to the newest snapshot's network (mainnet).
-      fireEvent.change(screen.getByPlaceholderText('DATASOURCE_URL'), { target: { value: 'https://example.test/other.json' } });
+      fireEvent.change(screen.getByPlaceholderText('Data source URL'), { target: { value: 'https://example.test/other.json' } });
       fireEvent.click(screen.getByRole('button', { name: 'Refresh Data' }));
-      await screen.findByText('RESOURCE_TELEMETRY');
+      await screen.findByText('Resource use');
       expect(screen.getByLabelText(/^NETWORK:/i)).toHaveValue('mainnet');
     });
   });
@@ -2265,7 +2409,7 @@ describe('times in local time or UTC', () => {
   const ago = (value: number, unit: Intl.RelativeTimeFormatUnit) => new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' }).format(value, unit);
 
   function applyUrl(url: string) {
-    fireEvent.change(screen.getByPlaceholderText('DATASOURCE_URL'), { target: { value: url } });
+    fireEvent.change(screen.getByPlaceholderText('Data source URL'), { target: { value: url } });
     fireEvent.click(screen.getByRole('button', { name: 'Refresh Data' }));
   }
 
@@ -2359,9 +2503,9 @@ describe('times in local time or UTC', () => {
     fetchHistory.mockRejectedValue(new api.RateLimitError('Rate limited.', new Date('2026-12-03T12:10:00Z')));
     render(<App />);
 
-    expect((await screen.findByText('RATE_LIMITED')).parentElement).toHaveTextContent(`Try again after 2026-12-03 12:10:00 UTC (${ago(10, 'minute')}).`);
+    expect((await screen.findByText('Too many requests')).parentElement).toHaveTextContent(`Try again after 2026-12-03 12:10:00 UTC (${ago(10, 'minute')}).`);
     fireEvent.click(screen.getByRole('button', { name: /^Local/ }));
-    expect(screen.getByText('RATE_LIMITED').parentElement?.querySelector('time')).toHaveAttribute('datetime', '2026-12-03T12:10:00.000Z');
+    expect(screen.getByText('Too many requests').parentElement?.querySelector('time')).toHaveAttribute('datetime', '2026-12-03T12:10:00.000Z');
   });
 });
 
@@ -2375,12 +2519,12 @@ describe('the latest commit card', () => {
     window.localStorage.setItem(TIME_SETTINGS_KEY, JSON.stringify({ zone: 'utc', style: 'sortable' }));
     fetchHistory.mockResolvedValue({ snapshots: [snapshot('c000001', [fn('mint', 1)]), { ...snapshot('c000002', [fn('mint', 2)]), generated_at: '2026-08-02T09:30:00Z' }] });
     const { unmount } = render(<App />);
-    expect(await screen.findByText(/^GEN_TIME:/)).toHaveTextContent('GEN_TIME: 2026-08-02 09:30:00 UTC');
+    expect(await screen.findByText(/^Measured at:/)).toHaveTextContent('Measured at: 2026-08-02 09:30:00 UTC');
     unmount();
 
     fetchHistory.mockResolvedValue({ snapshots: [snapshot('c000001', [fn('mint', 1)]), { ...snapshot('c000002', [fn('mint', 2)]), generated_at: 'garbage' }] });
     render(<App />);
-    expect(await screen.findByText(/^GEN_TIME:/)).toHaveTextContent('GEN_TIME: not recorded');
+    expect(await screen.findByText(/^Measured at:/)).toHaveTextContent('Measured at: not recorded');
   });
 });
 
@@ -2471,14 +2615,15 @@ describe('readable numbers', () => {
     expect(copy.defaultPrevented).toBe(true);
     const [type, text] = setData.mock.calls[0];
     expect(type).toBe('text/plain');
-    expect((text as string).split('\t').slice(3, 6)).toEqual(['38,214,556+0.6%', '2,048 B+33.3%', '80 B±0%']);
+    // The Cost stability column comes before the numbers.
+    expect((text as string).split('\t').slice(4, 7)).toEqual(['38,214,556+0.6%', '2,048 B+33.3%', '80 B±0%']);
     window.getSelection()!.removeAllRanges();
   });
 
   it('leaves copying alone where no number is selected', async () => {
     fetchHistory.mockResolvedValue(big());
     render(<App />);
-    const heading = await screen.findByText('RESOURCE_TELEMETRY');
+    const heading = await screen.findByText('Resource use');
     const range = document.createRange();
     range.selectNodeContents(heading);
     window.getSelection()!.removeAllRanges();
@@ -2674,7 +2819,7 @@ describe('data details', () => {
   const panel = () => screen.getByText('Data details').closest('details')!;
 
   const loadSource = async (url: string) => {
-    fireEvent.change(screen.getByPlaceholderText('DATASOURCE_URL'), { target: { value: url } });
+    fireEvent.change(screen.getByPlaceholderText('Data source URL'), { target: { value: url } });
     fireEvent.click(screen.getByRole('button', { name: 'Refresh Data' }));
   };
 
@@ -2807,7 +2952,8 @@ describe('memory', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Show history of bump' }));
 
     const rows = within(screen.getByRole('region', { name: 'History of bump' })).getAllByRole('row').slice(1);
-    const memoryCell = (row: HTMLElement) => within(row).getAllByRole('cell').at(-2)!.textContent;
+    // The last cells are the share of the network cap and the reader's note (#242).
+    const memoryCell = (row: HTMLElement) => within(row).getAllByRole('cell').at(-3)!.textContent;
     expect(rows.map(memoryCell)).toEqual(['not reported', '1,500,000 B1,500,000 bytes+50%', '1,000,000 B1,000,000 bytes']);
   });
 
@@ -3006,7 +3152,7 @@ describe('heat map', () => {
   it('is not shown for a single snapshot', async () => {
     fetchHistory.mockResolvedValue({ snapshots: [snapshot('aaaaaaa', [fn('bump', 1)])] });
     render(<App />);
-    await screen.findByText('RESOURCE_TELEMETRY');
+    await screen.findByText('Resource use');
     expect(screen.queryByRole('region', { name: 'Heat map' })).not.toBeInTheDocument();
   });
 
@@ -3021,5 +3167,662 @@ describe('heat map', () => {
     expect(within(grid()).getAllByRole('rowheader')).toHaveLength(50);
     expect(within(grid()).getAllByRole('gridcell')).toHaveLength(10_000);
     expect(within(grid()).getAllByRole('gridcell').filter(c => c.tabIndex === 0)).toHaveLength(1);
+  });
+});
+
+describe('change mode in the tables', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+  });
+
+  const withEntries = (commit: string, cpu: number, entries: number): Snapshot => ({
+    ...snapshot(commit, [{ ...fn('mint', cpu), read_entries: entries, write_entries: 0 }]),
+  });
+  const load = async () => {
+    fetchHistory.mockResolvedValue({ snapshots: [withEntries('aaaaaaa1111', 1000, 0), withEntries('bbbbbbb2222', 1500, 3)] });
+    render(<App />);
+    await screen.findByRole('group', { name: 'Show changes as' });
+  };
+  const choose = (name: string) => fireEvent.click(within(screen.getByRole('group', { name: 'Show changes as' })).getByRole('button', { name }));
+
+  it('shows percent by default, and a rise from zero as a number', async () => {
+    await load();
+    const row = within(screen.getByRole('table', { name: 'All functions' })).getByRole('row', { name: /mint/ });
+    expect(within(row).getByText('+50%')).toBeInTheDocument();
+    expect(within(row).getByText('+3 entries')).toBeInTheDocument();
+  });
+
+  it('switches both tables, and keeps the choice', async () => {
+    await load();
+    choose('Both');
+    const row = within(screen.getByRole('table', { name: 'All functions' })).getByRole('row', { name: /mint/ });
+    expect(within(row).getByText('+500 instructions (+50%)')).toBeInTheDocument();
+    expect(within(row).getByText('+3 entries')).toBeInTheDocument();
+    expect(window.localStorage.getItem('soroban-budget-dashboard:change-mode')).toBe('both');
+
+    fireEvent.click(within(screen.getByRole('table', { name: 'All functions' })).getByRole('button', { name: 'Show history of mint' }));
+    const history = screen.getByRole('region', { name: 'History of mint' });
+    expect(within(history).getByText('+500 instructions (+50%)')).toBeInTheDocument();
+    choose('Number');
+    expect(within(history).getByText('+500 instructions')).toBeInTheDocument();
+    expect(within(history).queryByText(/\+50%/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Number' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('starts from the stored choice', async () => {
+    window.localStorage.setItem('soroban-budget-dashboard:change-mode', 'number');
+    await load();
+    expect(screen.getByRole('button', { name: 'Number' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(within(screen.getByRole('table', { name: 'All functions' })).getByRole('row', { name: /mint/ })).getByText('+500 instructions')).toBeInTheDocument();
+  });
+
+  it('measures against the first snapshot or a chosen commit', async () => {
+    fetchHistory.mockResolvedValue({ snapshots: [withEntries('aaaaaaa1111', 1000, 0), withEntries('bbbbbbb2222', 2000, 0), withEntries('ccccccc3333', 2500, 0)] });
+    render(<App />);
+    await screen.findByRole('group', { name: 'Show changes as' });
+    const select = screen.getByRole('combobox', { name: /Compared with/ });
+    expect(within(within(screen.getByRole('table', { name: 'All functions' })).getByRole('row', { name: /mint/ })).getByText('+25%')).toBeInTheDocument();
+    fireEvent.change(select, { target: { value: 'first' } });
+    expect(within(within(screen.getByRole('table', { name: 'All functions' })).getByRole('row', { name: /mint/ })).getByText('+150%')).toBeInTheDocument();
+    fireEvent.change(select, { target: { value: 'commit:bbbbbbb' } });
+    expect(within(within(screen.getByRole('table', { name: 'All functions' })).getByRole('row', { name: /mint/ })).getByText('+25%')).toBeInTheDocument();
+  });
+
+  it('marks a large percentage of a small base', async () => {
+    fetchHistory.mockResolvedValue({ snapshots: [withEntries('aaaaaaa1111', 1000, 2), withEntries('bbbbbbb2222', 1000, 3)] });
+    render(<App />);
+    await screen.findByRole('group', { name: 'Show changes as' });
+    expect(within(within(screen.getByRole('table', { name: 'All functions' })).getByRole('row', { name: /mint/ })).getByText('small base')).toBeInTheDocument();
+  });
+
+  it('names the function and the numbers on the regression card', async () => {
+    fetchHistory.mockResolvedValue({ snapshots: [withEntries('aaaaaaa1111', 1000, 1), withEntries('bbbbbbb2222', 1500, 1)] });
+    render(<App />);
+    expect(await screen.findByText('Largest rise: mint, CPU instructions +500 instructions (+50%)')).toBeInTheDocument();
+  });
+});
+
+describe('page title and icon', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+  });
+
+  const icon = () => document.querySelector<HTMLLinkElement>('link[rel~="icon"]')!.href;
+  const clearHistory: SnapshotHistory = { snapshots: [snapshot('aaaaaaa', [fn('bump', 100)]), snapshot('bbbbbbb', [fn('bump', 100)])] };
+  const regressionHistory: SnapshotHistory = { snapshots: [snapshot('aaaaaaa', [fn('bump', 100)]), snapshot('bbbbbbb', [fn('bump', 200)])] };
+  const loadSource = (url: string) => {
+    fireEvent.change(screen.getByPlaceholderText('Data source URL'), { target: { value: url } });
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Data' }));
+  };
+
+  it('names the sample data, its state and the selected function', async () => {
+    fetchHistory.mockResolvedValue(regressionHistory);
+    render(<App />);
+    await screen.findByText('Resource use');
+
+    expect(document.title).toBe('Regression: Sample data — Budget Gate');
+    expect(document.querySelectorAll('link[rel~="icon"]')).toHaveLength(1);
+    const regressionIcon = icon();
+
+    fireEvent.click(within(screen.getByRole('region', { name: 'Functions' })).getByRole('button', { name: 'Show history of bump' }));
+    expect(document.title).toBe('Regression: Sample data · bump — Budget Gate');
+    expect(icon()).toBe(regressionIcon);
+  });
+
+  it('follows the source, and never shows a token from its address', async () => {
+    fetchHistory.mockResolvedValue(clearHistory);
+    render(<App />);
+    await screen.findByText('Resource use');
+
+    loadSource('https://raw.githubusercontent.com/owner/repo/main/history.json?token=ghp_abcdefghijklmnopqrstuvwxyz0123456789');
+    await waitFor(() => expect(document.title).toBe('Clear: owner/repo — Budget Gate'));
+    expect(document.title).not.toContain('ghp_');
+  });
+
+  it('has its own title and icon while loading, on an error and when rate limited', async () => {
+    let finish: (history: SnapshotHistory) => void = () => {};
+    fetchHistory.mockImplementationOnce(() => new Promise<SnapshotHistory>(resolve => { finish = resolve; }));
+    render(<App />);
+    expect(document.title).toBe('Loading: Sample data — Budget Gate');
+    const loadingIcon = icon();
+    await act(async () => finish(clearHistory));
+    expect(document.title).toBe('Clear: Sample data — Budget Gate');
+    expect(icon()).not.toBe(loadingIcon);
+
+    fetchHistory.mockRejectedValueOnce(new Error('Not found'));
+    loadSource('https://example.com/history.json');
+    await waitFor(() => expect(document.title).toBe('Error: history.json (example.com) — Budget Gate'));
+
+    fetchHistory.mockRejectedValueOnce(new api.RateLimitError('rate limited', new Date('2026-12-19T12:00:00Z')));
+    loadSource('github://owner/repo/main/history.json');
+    await waitFor(() => expect(document.title).toBe('Rate limited: owner/repo — Budget Gate'));
+  });
+
+  it('marks a reload whose state changed', async () => {
+    fetchHistory.mockResolvedValue(clearHistory);
+    render(<App />);
+    await screen.findByText('Resource use');
+    const clearIcon = icon();
+
+    fetchHistory.mockResolvedValue(regressionHistory);
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Data' }));
+    await waitFor(() => expect(document.title).toBe('Now regression: Sample data — Budget Gate'));
+    const changedIcon = icon();
+    expect(changedIcon).not.toBe(clearIcon);
+
+    // The same state again is no longer a change.
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Data' }));
+    await waitFor(() => expect(document.title).toBe('Regression: Sample data — Budget Gate'));
+    expect(icon()).not.toBe(changedIcon);
+  });
+});
+
+describe('time axis', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+    drawCharts.drawn = true;
+  });
+  afterEach(() => { drawCharts.drawn = false; });
+
+  const timedSnapshot = (commit: string, generatedAt: string, cpu: number): Snapshot => ({ ...snapshot(commit, [fn('bump', cpu)]), generated_at: generatedAt });
+  const timedHistory: SnapshotHistory = {
+    snapshots: [
+      timedSnapshot('aaaaaaa', '2026-10-01T10:00:00Z', 100),
+      timedSnapshot('bbbbbbb', '2026-10-01T10:02:00Z', 110),
+      timedSnapshot('ccccccc', '', 120),
+      timedSnapshot('ddddddd', '2026-11-01T10:00:00Z', 130),
+    ],
+  };
+  const axis = () => screen.getByRole('group', { name: 'Horizontal axis' });
+
+  it('keeps commits by default, and switches to time with the snapshots left out counted', async () => {
+    fetchHistory.mockResolvedValue(timedHistory);
+    render(<App />);
+    await screen.findByText('Resource use');
+
+    expect(within(axis()).getByRole('button', { name: 'Commits' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('note', { name: 'Time axis' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('note', { name: 'Snapshots left out' })).not.toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'CPU instructions summary' })).toHaveTextContent('100 instructions at aaaaaaa, 130 instructions at ddddddd');
+
+    fireEvent.click(within(axis()).getByRole('button', { name: 'Time' }));
+
+    expect(within(axis()).getByRole('button', { name: 'Time' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('note', { name: 'Snapshots left out' })).toHaveTextContent('1 of 4 visible snapshots has no valid time and is left out of the time axis.');
+    // Each chart says which zone the times are in and the period.
+    const notes = screen.getAllByRole('note', { name: 'Time axis' });
+    // Every chart with data, the footprint chart has none in this history.
+    expect(notes).toHaveLength(2);
+    expect(notes[0]).toHaveTextContent(/Times are in your time zone: \S+.*From .* to /);
+    // The snapshot without a time is not in the chart's text version; the others still are.
+    expect(screen.getByRole('list', { name: 'CPU instructions summary' })).toHaveTextContent('100 instructions at aaaaaaa, 130 instructions at ddddddd');
+
+    fireEvent.click(within(axis()).getByRole('button', { name: 'Commits' }));
+    expect(screen.queryByRole('note', { name: 'Time axis' })).not.toBeInTheDocument();
+  });
+
+  it('says nothing about snapshots left out when every one has a time', async () => {
+    fetchHistory.mockResolvedValue({ snapshots: timedHistory.snapshots.filter(s => s.generated_at !== '') });
+    render(<App />);
+    await screen.findByText('Resource use');
+    fireEvent.click(within(axis()).getByRole('button', { name: 'Time' }));
+
+    expect(screen.queryByRole('note', { name: 'Snapshots left out' })).not.toBeInTheDocument();
+    expect(screen.getAllByRole('note', { name: 'Time axis' })).toHaveLength(2);
+  });
+
+  it('stays on commits and says so when no snapshot has a valid time', async () => {
+    fetchHistory.mockResolvedValue({ snapshots: timedHistory.snapshots.map(s => ({ ...s, generated_at: 'dynamic' })) });
+    render(<App />);
+    await screen.findByText('Resource use');
+    fireEvent.click(within(axis()).getByRole('button', { name: 'Time' }));
+
+    expect(screen.getByRole('note', { name: 'Snapshots left out' })).toHaveTextContent('None of the 4 visible snapshots have a valid time, so the charts stay on commits.');
+    expect(screen.queryByRole('note', { name: 'Time axis' })).not.toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'CPU instructions summary' })).toHaveTextContent('at aaaaaaa');
+  });
+
+  it('puts snapshots in time order, whatever their order in the file', async () => {
+    fetchHistory.mockResolvedValue({
+      snapshots: [
+        timedSnapshot('late000', '2026-10-03T00:00:00Z', 300),
+        timedSnapshot('early00', '2026-10-01T00:00:00Z', 100),
+        timedSnapshot('middle0', '2026-10-02T00:00:00Z', 200),
+      ],
+    });
+    render(<App />);
+    await screen.findByText('Resource use');
+    fireEvent.click(within(axis()).getByRole('button', { name: 'Time' }));
+
+    expect(screen.getByRole('list', { name: 'CPU instructions summary' })).toHaveTextContent('100 instructions at early00, 300 instructions at late000');
+  });
+
+  it('keeps the choice across functions and applies it to compared functions', async () => {
+    fetchHistory.mockResolvedValue({
+      snapshots: [
+        { ...snapshot('aaaaaaa', [fn('bump', 100), fn('greet', 50)]), generated_at: '2026-10-01T00:00:00Z' },
+        { ...snapshot('bbbbbbb', [fn('bump', 110), fn('greet', 55)]), generated_at: '2026-10-02T00:00:00Z' },
+      ],
+    });
+    render(<App />);
+    await screen.findByText('Resource use');
+    fireEvent.click(within(axis()).getByRole('button', { name: 'Time' }));
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'bump' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'greet' }));
+    expect(within(axis()).getByRole('button', { name: 'Time' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getAllByRole('note', { name: 'Time axis' }).length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('keeps the by-function view on commits and says so', async () => {
+    fetchHistory.mockResolvedValue(timedHistory);
+    render(<App />);
+    await screen.findByText('Resource use');
+    fireEvent.click(within(axis()).getByRole('button', { name: 'Time' }));
+    fireEvent.click(screen.getByRole('button', { name: 'By function' }));
+
+    expect(screen.getByText(/shows absolute values only, and always by commit/)).toBeInTheDocument();
+    expect(screen.queryByRole('note', { name: 'Time axis' })).not.toBeInTheDocument();
+  });
+});
+
+describe('plain words', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+  });
+
+  // Words in capitals joined by underscores, a SYS. prefix, a version suffix or a '>' prompt.
+  const SLANG = /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b|SYS\.|_v\d|^> /m;
+  const pageText = () => {
+    const placeholders = [...document.querySelectorAll('input[placeholder]')].map(input => input.getAttribute('placeholder'));
+    return [document.body.textContent, ...placeholders].join('\n');
+  };
+
+  it('says things plainly on the loading screen', () => {
+    fetchHistory.mockReturnValue(new Promise(() => {}));
+    render(<App />);
+    expect(screen.getByText('Loading the data...')).toBeInTheDocument();
+    expect(pageText()).not.toMatch(SLANG);
+  });
+
+  it('says things plainly on the error, rate limit and empty screens', async () => {
+    fetchHistory.mockRejectedValue(new Error('Failed to fetch history: Not Found'));
+    const first = render(<App />);
+    expect(await screen.findByText('The data could not be loaded')).toBeInTheDocument();
+    expect(pageText()).not.toMatch(SLANG);
+    first.unmount();
+
+    fetchHistory.mockRejectedValue(new api.RateLimitError('The data source is rate-limiting requests (HTTP 403).', null));
+    const second = render(<App />);
+    expect(await screen.findByText('Too many requests')).toBeInTheDocument();
+    expect(pageText()).not.toMatch(SLANG);
+    second.unmount();
+
+    fetchHistory.mockResolvedValue({ snapshots: [] });
+    render(<App />);
+    expect(await screen.findByText('No snapshots')).toBeInTheDocument();
+    expect(screen.getByText('This data source has no snapshots to show. Check the address above.')).toBeInTheDocument();
+    expect(pageText()).not.toMatch(SLANG);
+  });
+
+  it('says things plainly everywhere on the page, for all functions, one function and compared functions', async () => {
+    fetchHistory.mockResolvedValue({
+      snapshots: [snapshot('aaaaaaa', [fn('mint', 100), fn('burn', 200)]), snapshot('bbbbbbb', [fn('mint', 120), fn('burn', 200)])],
+    });
+    render(<App />);
+    await screen.findByText('Resource use');
+
+    expect(screen.getByRole('heading', { name: 'Budget Gate' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /^How to read the numbers/ })).toBeInTheDocument();
+    expect(screen.getByText('All functions together', { selector: 'p' })).toBeInTheDocument();
+    expect(screen.getByText('Compare up to 5 functions:')).toBeInTheDocument();
+    expect(pageText()).not.toMatch(SLANG);
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'mint' }));
+    expect(document.body.textContent).toContain('Function: mint');
+    expect(pageText()).not.toMatch(SLANG);
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'burn' }));
+    expect(document.body.textContent).toContain('Comparing: mint, burn');
+    expect(pageText()).not.toMatch(SLANG);
+  });
+
+  it('names the status cards for what they hold', async () => {
+    fetchHistory.mockResolvedValue({ snapshots: [snapshot('aaaaaaa', [fn('mint', 100)]), snapshot('bbbbbbb', [fn('mint', 100)])] });
+    render(<App />);
+    await screen.findByText('Resource use');
+
+    for (const title of ['Latest commit', 'Regression status', 'Functions measured']) {
+      expect(screen.getByRole('heading', { name: title })).toBeInTheDocument();
+    }
+    expect(screen.getByText('Flags a rise of more than 10% in any of the five metrics, or any rise from 0, since the previous snapshot.')).toBeInTheDocument();
+    expect(screen.getByText('function')).toBeInTheDocument();
+    expect(screen.getByText(/^Measured at:/)).toBeInTheDocument();
+  });
+});
+
+describe('legend: hide a line', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+    drawCharts.drawn = true;
+  });
+  afterEach(() => { drawCharts.drawn = false; });
+
+  // Two series in the bytes chart: read bytes and write bytes.
+  const rwHistory = () => ({
+    snapshots: [
+      { ...snapshot('aaaaaaa', [{ ...fn('mint', 100), read_bytes: 1000, write_bytes: 10 }, { ...fn('burn', 200), read_bytes: 3000, write_bytes: 20 }]) },
+      { ...snapshot('bbbbbbb', [{ ...fn('mint', 120), read_bytes: 1200, write_bytes: 12 }, { ...fn('burn', 200), read_bytes: 3000, write_bytes: 20 }]) },
+    ],
+  });
+  const bytesChart = () => screen.getByRole('region', { name: 'Ledger bytes' });
+  const legend = () => within(bytesChart()).getByRole('group', { name: 'Ledger bytes lines' });
+  const lines = () => bytesChart().querySelectorAll('.recharts-line').length;
+  const entry = (name: string) => within(legend()).getByRole('button', { name });
+
+  it('hides and shows a line by choosing it in the legend, announcing the state', async () => {
+    fetchHistory.mockResolvedValue(rwHistory());
+    render(<App />);
+    await screen.findByRole('region', { name: 'Ledger bytes' });
+    expect(lines()).toBe(2);
+    expect(entry('Write bytes')).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(entry('Write bytes'));
+    expect(entry('Write bytes')).toHaveAttribute('aria-pressed', 'false');
+    expect(lines()).toBe(1);
+    expect(within(legend()).getByText('(hidden)')).toBeInTheDocument();
+    expect(within(legend()).getByRole('status')).toHaveTextContent('Showing 1 of 2 lines.');
+    expect(within(bytesChart()).getByText('Write bytes: hidden from the chart.')).toBeInTheDocument();
+    expect(within(bytesChart()).getByText(/^Read bytes: 4,000 bytes at aaaaaaa/)).toBeInTheDocument();
+
+    fireEvent.click(entry('Write bytes'));
+    expect(lines()).toBe(2);
+    expect(within(legend()).getByRole('status')).toHaveTextContent('');
+  });
+
+  it('cannot hide the last visible line, and says so', async () => {
+    fetchHistory.mockResolvedValue(rwHistory());
+    render(<App />);
+    await screen.findByRole('region', { name: 'Ledger bytes' });
+    fireEvent.click(entry('Write bytes'));
+    const last = entry('Read bytes');
+    expect(last).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(last);
+    expect(lines()).toBe(1);
+    expect(last).toHaveAttribute('aria-pressed', 'true');
+    expect(within(legend()).getByRole('status')).toHaveTextContent('At least one line has to stay visible.');
+  });
+
+  it('shows only one line with the second control, and all lines again', async () => {
+    fetchHistory.mockResolvedValue(rwHistory());
+    render(<App />);
+    await screen.findByRole('region', { name: 'Ledger bytes' });
+    fireEvent.click(within(legend()).getByRole('button', { name: 'Show only Read bytes' }));
+    expect(lines()).toBe(1);
+    expect(entry('Write bytes')).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(within(legend()).getByRole('button', { name: 'Show all lines' }));
+    expect(lines()).toBe(2);
+  });
+
+  it('keeps the hidden line when another function is chosen, and starts again with another source', async () => {
+    fetchHistory.mockResolvedValue(rwHistory());
+    render(<App />);
+    await screen.findByRole('region', { name: 'Ledger bytes' });
+    fireEvent.click(entry('Write bytes'));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'mint' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'mint' }));
+    expect(entry('Write bytes')).toHaveAttribute('aria-pressed', 'false');
+    expect(lines()).toBe(1);
+
+    fireEvent.change(screen.getByPlaceholderText('Data source URL'), { target: { value: 'https://example.com/other.json' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Data' }));
+    await waitFor(() => expect(fetchHistory).toHaveBeenCalledTimes(2));
+    await screen.findByRole('region', { name: 'Ledger bytes' });
+    expect(lines()).toBe(2);
+  });
+});
+
+describe('functions in the total', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+  });
+
+  const twoFunctions = () => ({
+    snapshots: [
+      snapshot('aaaaaaa', [fn('mint', 100), fn('burn', 300)]),
+      snapshot('bbbbbbb', [fn('mint', 120), fn('burn', 300)]),
+    ],
+  });
+
+  it('leaves a function out of the total chart and says how many are included', async () => {
+    fetchHistory.mockResolvedValue(twoFunctions());
+    render(<App />);
+    await screen.findByText(/Functions in the total \(2 of 2\)/);
+    const group = screen.getByRole('group', { name: 'Functions in the total' });
+    expect(screen.getByText(/All functions together$/)).toBeInTheDocument();
+
+    fireEvent.click(within(group).getByRole('checkbox', { name: 'Include burn in the total' }));
+    expect(screen.getByText(/Functions in the total \(1 of 2\)/)).toBeInTheDocument();
+    expect(screen.getByText(/All functions together \(1 of 2 functions included\)/)).toBeInTheDocument();
+    // The chart's text version now holds mint alone: 100 then 120 instead of 400 then 420.
+    expect(screen.getByText(/^CPU instructions: 100 instructions at aaaaaaa, 120 instructions at bbbbbbb/)).toBeInTheDocument();
+    // The last function in the total cannot be left out.
+    expect(within(group).getByRole('checkbox', { name: 'Include mint in the total' })).toBeDisabled();
+
+    fireEvent.click(within(group).getByRole('button', { name: 'Include all' }));
+    expect(screen.getByText(/^CPU instructions: 400 instructions at aaaaaaa, 420 instructions at bbbbbbb/)).toBeInTheDocument();
+  });
+});
+
+describe('notes on commits', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+  });
+
+  const history = () => ({
+    snapshots: [
+      snapshot('aaaaaaa1111', [fn('mint', 100), fn('burn', 200)]),
+      snapshot('bbbbbbb2222', [fn('mint', 120), fn('burn', 200)]),
+    ],
+  });
+  const panel = () => screen.getByRole('group', { name: 'Notes on commits' });
+  const NOTES_KEY = 'soroban-budget-dashboard:commit-notes:sample-data';
+
+  async function addNote(commit: string, text: string) {
+    fireEvent.change(within(panel()).getByRole('combobox', { name: /Commit/ }), { target: { value: commit } });
+    fireEvent.change(within(panel()).getByRole('textbox', { name: /Note/ }), { target: { value: text } });
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Save note' }));
+  }
+
+  it('adds a note to a commit, keeps it in this browser, and says that others do not see it', async () => {
+    fetchHistory.mockResolvedValue(history());
+    render(<App />);
+    await screen.findByRole('group', { name: 'Notes on commits' });
+    expect(within(panel()).getByText(/Nobody else sees them/)).toBeInTheDocument();
+
+    await addNote('bbbbbbb', 'Switched to the new storage layout');
+    expect(within(panel()).getByRole('status')).toHaveTextContent('Saved the note on bbbbbbb.');
+    expect(within(within(panel()).getByRole('list', { name: 'Saved notes' })).getByText('Switched to the new storage layout')).toBeInTheDocument();
+    expect(JSON.parse(window.localStorage.getItem(NOTES_KEY) ?? '{}')).toEqual({ bbbbbbb: 'Switched to the new storage layout' });
+  });
+
+  it('shows the note in the history table, and removes it', async () => {
+    fetchHistory.mockResolvedValue(history());
+    render(<App />);
+    await screen.findByRole('group', { name: 'Notes on commits' });
+    await addNote('aaaaaaa', 'First measurement');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'mint' }));
+    const table = screen.getByRole('region', { name: 'History of mint' });
+    const row = within(table).getByRole('row', { name: /aaaaaaa/ });
+    expect(within(row).getByText('First measurement')).toBeInTheDocument();
+    expect(within(table).getByRole('columnheader', { name: 'Your note' })).toBeInTheDocument();
+
+    fireEvent.change(within(panel()).getByRole('textbox', { name: /Note/ }), { target: { value: '' } });
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Remove note' }));
+    expect(within(table).queryByText('First measurement')).not.toBeInTheDocument();
+    expect(window.localStorage.getItem(NOTES_KEY)).toBeNull();
+  });
+
+  it('shows a note on a chart and never as HTML', async () => {
+    drawCharts.drawn = true;
+    try {
+      fetchHistory.mockResolvedValue(history());
+      render(<App />);
+      await screen.findByRole('group', { name: 'Notes on commits' });
+      await addNote('bbbbbbb', '<img src=x onerror=alert(1)> <b>bold</b>');
+      const chart = screen.getByRole('region', { name: 'CPU instructions' });
+      expect(within(chart).getByText(/Note on bbbbbbb:/)).toBeInTheDocument();
+      expect(within(chart).getByText(/<img src=x onerror=alert\(1\)> <b>bold<\/b>/)).toBeInTheDocument();
+      expect(chart.querySelector('img, b')).toBeNull();
+      expect(document.querySelector('img[src="x"]')).toBeNull();
+    } finally {
+      drawCharts.drawn = false;
+    }
+  });
+
+  it('keeps notes for each data source apart and loads them back with the source', async () => {
+    window.localStorage.setItem('soroban-budget-dashboard:commit-notes:https%3A%2F%2Fexample.com%2Fa.json', JSON.stringify({ bbbbbbb: 'Only for source A' }));
+    fetchHistory.mockResolvedValue(history());
+    render(<App />);
+    await screen.findByRole('group', { name: 'Notes on commits' });
+    expect(within(panel()).queryByRole('list', { name: 'Saved notes' })).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByPlaceholderText('Data source URL'), { target: { value: 'https://example.com/a.json' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Data' }));
+    await waitFor(() => expect(fetchHistory).toHaveBeenCalledTimes(2));
+    expect((await screen.findAllByText('Only for source A')).length).toBeGreaterThan(0);
+  });
+
+  it('exports the notes without the source address, and imports them again', async () => {
+    fetchHistory.mockResolvedValue(history());
+    render(<App />);
+    await screen.findByRole('group', { name: 'Notes on commits' });
+    await addNote('aaaaaaa', 'one');
+
+    const blobs: Blob[] = [];
+    URL.createObjectURL = vi.fn((blob: Blob) => { blobs.push(blob); return 'blob:notes'; });
+    URL.revokeObjectURL = vi.fn();
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Export notes' }));
+    expect(click).toHaveBeenCalledTimes(1);
+    const exported = await blobs[0].text();
+    expect(JSON.parse(exported)).toEqual({ format: 'commit-notes', version: 1, notes: { aaaaaaa: 'one' } });
+    click.mockRestore();
+
+    const file = new File([JSON.stringify({ format: 'commit-notes', version: 1, notes: { bbbbbbb: 'two', ccccccc: '', ddddddd: 5 } })], 'notes.json', { type: 'application/json' });
+    fireEvent.change(within(panel()).getByLabelText('Import notes'), { target: { files: [file] } });
+    await waitFor(() => expect(within(panel()).getByRole('status')).toHaveTextContent('Imported 1 note; skipped 2 entries that could not be used.'));
+    expect(JSON.parse(window.localStorage.getItem(NOTES_KEY) ?? '{}')).toEqual({ aaaaaaa: 'one', bbbbbbb: 'two' });
+  });
+
+  it('refuses a file that is not a notes file, and changes nothing', async () => {
+    fetchHistory.mockResolvedValue(history());
+    render(<App />);
+    await screen.findByRole('group', { name: 'Notes on commits' });
+    await addNote('aaaaaaa', 'keep me');
+    for (const [content, message] of [['not json', 'That file is not valid JSON.'], [JSON.stringify({ hello: 1 }), 'That file is not a notes file exported from this dashboard.'], [JSON.stringify({ format: 'commit-notes', version: 9, notes: {} }), 'That notes file has a version this dashboard does not know.']] as const) {
+      fireEvent.change(within(panel()).getByLabelText('Import notes'), { target: { files: [new File([content], 'x.json')] } });
+      await waitFor(() => expect(within(panel()).getByRole('status')).toHaveTextContent(message));
+    }
+    expect(JSON.parse(window.localStorage.getItem(NOTES_KEY) ?? '{}')).toEqual({ aaaaaaa: 'keep me' });
+  });
+
+  it('says so when the browser does not allow saving, and keeps the note for the page', async () => {
+    fetchHistory.mockResolvedValue(history());
+    render(<App />);
+    await screen.findByRole('group', { name: 'Notes on commits' });
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked'); });
+    await addNote('aaaaaaa', 'not saved');
+    expect(within(panel()).getByRole('alert')).toHaveTextContent('These notes are not saved: this browser did not allow it');
+    expect(within(within(panel()).getByRole('list', { name: 'Saved notes' })).getByText('not saved')).toBeInTheDocument();
+    vi.restoreAllMocks();
+  });
+});
+
+describe('metric help', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+  });
+
+  const load = async () => {
+    fetchHistory.mockResolvedValue({ snapshots: [snapshot('aaaaaaa1111', [fn('mint', 100)]), snapshot('bbbbbbb2222', [fn('mint', 120)])] });
+    render(<App />);
+    await screen.findByRole('table', { name: 'All functions' });
+  };
+
+  it('explains a column header on request, with a link to the docs', async () => {
+    await load();
+    const table = screen.getByRole('table', { name: 'All functions' });
+    const button = within(table).getByRole('button', { name: 'About Read bytes' });
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(button);
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+    const panel = screen.getByRole('region', { name: 'Explanation of Read bytes' });
+    expect(within(panel).getByText(/reads of live contract storage are not included/)).toBeInTheDocument();
+    expect(within(panel).getByRole('link', { name: 'More in the docs' })).toHaveAttribute('href', 'https://budgetgate.github.io/docs/dashboard/documentation#what-the-page-shows');
+  });
+
+  it('closes with Escape and gives the focus back, and with a click elsewhere', async () => {
+    await load();
+    const table = screen.getByRole('table', { name: 'All functions' });
+    const button = within(table).getByRole('button', { name: 'About CPU instructions' });
+    button.focus();
+    fireEvent.click(button);
+    expect(screen.getByRole('region', { name: 'Explanation of CPU instructions' })).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('region', { name: 'Explanation of CPU instructions' })).not.toBeInTheDocument();
+    expect(button).toHaveFocus();
+
+    fireEvent.click(button);
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole('region', { name: 'Explanation of CPU instructions' })).not.toBeInTheDocument();
+  });
+
+  it('shows one explanation at a time per button, and it is the same text as the guide', async () => {
+    await load();
+    const table = screen.getByRole('table', { name: 'All functions' });
+    fireEvent.click(within(table).getByRole('button', { name: 'About Of network cap' }));
+    expect(screen.getByRole('region', { name: 'Explanation of Of network cap' })).toHaveTextContent(/per-transaction network limit/);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    fireEvent.click(within(table).getByRole('button', { name: 'About All footprint entries' }));
+    const entries = screen.getByRole('region', { name: 'Explanation of All footprint entries' });
+    expect(entries).toHaveTextContent(HELP.READ_ENTRIES.text);
+  });
+
+  it('explains a chart title', async () => {
+    drawCharts.drawn = true;
+    try {
+      await load();
+      const chart = screen.getByRole('region', { name: 'Ledger bytes' });
+      fireEvent.click(within(chart).getByRole('button', { name: 'About Ledger bytes' }));
+      expect(within(chart).getByRole('region', { name: 'Explanation of Ledger bytes' })).toHaveTextContent(/diskReadBytes/);
+    } finally {
+      drawCharts.drawn = false;
+    }
+  });
+
+  it('folds the telemetry guide and remembers it', async () => {
+    await load();
+    const toggle = screen.getByRole('button', { name: /How to read the numbers/ });
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText(/Footprint entries:/)).toBeInTheDocument();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText(/Footprint entries:/)).not.toBeInTheDocument();
+    expect(window.localStorage.getItem('soroban-budget-dashboard:guide-open')).toBe('false');
+  });
+
+  it('starts with the guide folded when it was folded before', async () => {
+    window.localStorage.setItem('soroban-budget-dashboard:guide-open', 'false');
+    await load();
+    expect(screen.getByRole('button', { name: /How to read the numbers/ })).toHaveAttribute('aria-expanded', 'false');
   });
 });

@@ -1,9 +1,9 @@
 import { memo, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ChevronLeft, ChevronRight, ListTree, History, X } from 'lucide-react';
 import type { GithubRepo } from '../api';
-import { groupFunctionSummaries, TREND_WINDOW } from '../metrics';
+import { groupFunctionSummaries, MIN_STABILITY_MEASUREMENTS, TREND_WINDOW } from '../metrics';
 import TrendLine from './TrendLine';
-import type { FunctionGroup, FunctionGroupSeparator, FunctionRow, FunctionSummary, MetricKey, SnapshotDetail } from '../metrics';
+import type { FunctionGroup, FunctionGroupSeparator, FunctionRow, FunctionStability, FunctionSummary, MetricKey, SnapshotDetail } from '../metrics';
 import {
   METRIC_COLUMNS, NOT_IN_LATEST, NOT_IN_SNAPSHOT, REPEATED_NOTE,
   formatCommit,
@@ -16,6 +16,10 @@ import { formatChange, formatDecimal, METRIC_UNITS, numberFormatter } from '../n
 import type { ShownNumber } from '../numbers';
 import { NumberSettingsContext } from '../numberContext';
 import { Num } from './Num';
+import { formatChange as formatMetricChange, isSmallBase } from '../changeFormat';
+import type { ChangeMode } from '../changeFormat';
+import HelpTip from './HelpTip';
+import { helpFor } from '../metricHelp';
 
 const COLUMNS = METRIC_COLUMNS;
 
@@ -115,16 +119,58 @@ function readStoredGrouping(sourceKey: string): '' | FunctionGroupSeparator {
 const th = 'px-4 py-3 text-left text-[10px] font-bold uppercase tracking-widest text-[#00ff9d]/70 whitespace-nowrap';
 const td = 'px-4 py-3 text-xs whitespace-nowrap';
 
-function MetricCell({ row, metric, format }: { row: FunctionRow; metric: MetricKey; format: (value: number) => ShownNumber }) {
+// What the Cost stability column measures (see functionStability in metrics.ts).
+const STABILITY_HELP = {
+  id: 'stability',
+  label: 'Cost stability',
+  text: 'How often and how much CPU instructions changed between consecutive measurements, using the last 21 changes from the same network as the latest measurement. Usual size is the median absolute percent change; a change from 0 has no percentage. The latest change is compared with the 20 changes before it. This does not say whether the code or the network caused a change. Fewer than 3 measurements is too few to say.',
+};
+
+// An unsigned percent for a magnitude: '2.5%' or '±0%'.
+function formatMagnitude(pct: number): string {
+  return formatChange(pct)?.replace(/^[+-]/, '') ?? '';
+}
+
+// The cell text: how often the cost changed, the usual and largest sizes, and how the latest
+// change compares with the earlier ones.
+function stabilityText(stability: FunctionStability): string {
+  if (!stability.enough) {
+    return stability.measurements === 0
+      ? 'No measurements'
+      : `Too few measurements (${stability.measurements} of ${MIN_STABILITY_MEASUREMENTS} needed)`;
+  }
+  const parts = [`Changed in ${stability.changedCount} of ${stability.changes} steps between measurements`];
+  if (stability.usualAbsPct !== null) parts.push(`usual size ${formatMagnitude(stability.usualAbsPct)}`);
+  if (stability.largestAbsPct !== null) parts.push(`largest ${formatMagnitude(stability.largestAbsPct)}`);
+  const latest = stability.latest;
+  if (latest) {
+    if (!latest.changed) parts.push('latest unchanged');
+    else if (latest.pct === null) parts.push('latest is a change from 0 (no percentage)');
+    else {
+      const change = `latest ${formatChange(latest.pct)}`;
+      if (latest.largerThanAll) parts.push(`${change} is larger than any of the last ${latest.compared} changes`);
+      else if (latest.compared > 0) parts.push(`${change} is larger than ${latest.smaller} of the last ${latest.compared} changes`);
+      else parts.push(change);
+    }
+  }
+  return parts.join(' · ');
+}
+
+function MetricCell({ row, metric, format, mode }: { row: FunctionRow; metric: MetricKey; format: (value: number) => ShownNumber; mode: ChangeMode }) {
   const value = row.values[metric];
-  const change = formatChange(row.changePct[metric]);
-  const up = (row.changePct[metric] ?? 0) > 0;
+  const measured = { delta: row.change[metric], pct: row.changePct[metric], base: row.base[metric] };
+  const change = formatMetricChange(metric, measured, mode);
+  const up = (measured.delta ?? 0) > 0;
+  const small = isSmallBase({ ...measured, metric });
   return (
     <td className={`${td} text-right tabular-nums ${value === null ? 'text-[#00ff9d]/40' : 'text-white'}`}>
       {value === null ? 'not reported' : <Num shown={format(value)} />}
       {change && (
         // The sign carries the direction; color only repeats it.
-        <span className={`ml-2 ${up ? 'text-[#ff0080]' : 'text-[#00ff9d]/60'}`}>{change}</span>
+        <span className={`ml-2 ${small ? 'text-[#00ff9d]/40' : up ? 'text-[#ff0080]' : 'text-[#00ff9d]/60'}`}>
+          {change}
+          {small && <span className="ml-1 text-[10px] uppercase" title="A large percentage of a very small value">small base</span>}
+        </span>
       )}
     </td>
   );
@@ -153,6 +199,7 @@ function SummaryTable({
   trendMetric,
   showMemory,
   context,
+  mode,
 }: {
   summaries: FunctionSummary[];
   onSelect: (name: string) => void;
@@ -162,6 +209,7 @@ function SummaryTable({
   context: ExportContext;
   // The metric the trend line shows; null hides the column.
   trendMetric: MetricKey | null;
+  mode: ChangeMode;
 }) {
   const trendLabel = COLUMNS.find(c => c.key === trendMetric)?.label ?? '';
   const latestRows = useMemo(() => summaries.map(s => s.latest), [summaries]);
@@ -179,14 +227,15 @@ function SummaryTable({
           <tr className="border-b border-[#00ff9d]/20">
             <th className={th} scope="col">Function</th>
             <th className={th} scope="col">Measured at</th>
+            <th className={th} scope="col">Cost stability<HelpTip help={STABILITY_HELP} /></th>
             {trendMetric && <th className={`${th} ${trendCell}`} scope="col">Trend, last {TREND_WINDOW}</th>}
-            {COLUMNS.map(c => <th key={c.key} className={`${th} text-right`} scope="col">{c.label}</th>)}
+            {COLUMNS.map(c => <th key={c.key} className={`${th} text-right`} scope="col">{c.label}<HelpTip help={helpFor(c.label)!} /></th>)}
             {showMemory && <th className={`${th} text-right`} scope="col">Memory bytes</th>}
-            <th className={`${th} text-right`} scope="col">Of network cap</th>
+            <th className={`${th} text-right`} scope="col">Of network cap<HelpTip help={helpFor('Of network cap')!} /></th>
           </tr>
         </thead>
         <tbody>
-          {summaries.map(({ name, latest, inLatestSnapshot, recent }) => (
+          {summaries.map(({ name, latest, inLatestSnapshot, recent, stability }) => (
             <tr key={name} className="border-b border-[#00ff9d]/10 hover:bg-[#00ff9d]/5">
               <th className={`${td} text-left`} scope="row">
                 <button
@@ -203,6 +252,7 @@ function SummaryTable({
                 <CommitCell commit={latest.commit} commitSha={latest.commitSha} repo={repo} />
                 {!inLatestSnapshot && <span className="ml-2 text-[#ff0080] uppercase">{NOT_IN_LATEST}</span>}
               </td>
+              <td className={`${td} text-[#00ff9d]/70 whitespace-normal min-w-48`}>{stabilityText(stability)}</td>
               {trendMetric && (
                 <td className={`${td} ${trendCell}`}>
                   <TrendLine values={recent.map(r => r.values[trendMetric])} label={trendLabel} />
@@ -210,12 +260,12 @@ function SummaryTable({
               )}
               {latest.present ? (
                 <>
-                  {COLUMNS.map(c => <MetricCell key={c.key} row={latest} metric={c.key} format={formats[c.key]} />)}
+                  {COLUMNS.map(c => <MetricCell key={c.key} row={latest} metric={c.key} format={formats[c.key]} mode={mode} />)}
                   {showMemory && <MemoryCell row={latest} format={memoryFormat} />}
                   <td className={`${td} text-right tabular-nums text-[#00ff9d]/70`}>{formatCap(latest.pctOfNetworkCap)}</td>
                 </>
               ) : (
-                <td className={`${td} text-[#ff0080] uppercase`} colSpan={COLUMNS.length + (showMemory ? 2 : 1)}>{REPEATED_NOTE}</td>
+                <td className={`${td} text-[#ff0080] uppercase`} colSpan={COLUMNS.length + (showMemory ? 3 : 2)}>{REPEATED_NOTE}</td>
               )}
             </tr>
           ))}
@@ -237,12 +287,13 @@ interface FunctionsTableProps {
   showMemory?: boolean;
   // Source, network, commit and date written above a copied table.
   context: ExportContext;
+  mode: ChangeMode;
 }
 
 // Latest measurement of every function in the history; each row opens that function's history.
 // Grouping by contract is off by default and only inferred from function names, so it is
 // presented as a display choice rather than a property of the snapshot.
-function FunctionsTableView({ summaries, onSelect, sourceKey, repo, context, showMemory = false }: FunctionsTableProps) {
+function FunctionsTableView({ summaries, onSelect, sourceKey, repo, context, showMemory = false, mode }: FunctionsTableProps) {
   const [choice, setChoice] = useState(() => ({ sourceKey, separator: readStoredGrouping(sourceKey) }));
   const [trendMetric, setTrendMetric] = useState<MetricKey | null>('cpu_instructions');
   const separator = choice.sourceKey === sourceKey ? choice.separator : readStoredGrouping(sourceKey);
@@ -272,11 +323,14 @@ function FunctionsTableView({ summaries, onSelect, sourceKey, repo, context, sho
             <ListTree className="w-4 h-4" /> Functions
           </h3>
           <p className="text-[10px] text-[#00ff9d]/50 uppercase">
-            Latest measurement of each function, with the change since its previous one. Select a function for its full history.
+            Latest measurement of each function, with the change against the snapshot chosen above. Select a function for its full history.
           </p>
           <p className="text-[10px] text-[#00ff9d]/50 mt-1 max-w-3xl">{CAP_NOTE}</p>
+          <p className="text-[10px] text-[#00ff9d]/50 mt-1 max-w-3xl">
+            Cost stability uses CPU instructions from the same network: how often the value changed over the last 21 changes, the usual (median) and largest percent change, and how the latest change compares with the 20 before it. It does not say whether the code or the network caused a change.
+          </p>
         </div>
-        <div className="flex flex-col sm:flex-row gap-4 shrink-0">
+        <div data-print="hide" className="flex flex-col sm:flex-row gap-4 shrink-0">
         <div className="hidden sm:block">
           <label htmlFor="function-trend" className="block text-xs text-[#00ff9d] font-bold uppercase tracking-widest mb-1">
             Trend line
@@ -320,7 +374,7 @@ function FunctionsTableView({ summaries, onSelect, sourceKey, repo, context, sho
       </div>
 
       {!grouped ? (
-        <SummaryTable summaries={summaries} onSelect={onSelect} repo={repo} caption="All functions" context={context} showMemory={showMemory} trendMetric={trendMetric} />
+        <SummaryTable summaries={summaries} onSelect={onSelect} repo={repo} caption="All functions" context={context} showMemory={showMemory} trendMetric={trendMetric} mode={mode} />
       ) : (
         <div className="space-y-4">
           {grouped.groups.map(group => (
@@ -329,7 +383,7 @@ function FunctionsTableView({ summaries, onSelect, sourceKey, repo, context, sho
                 <span className="font-bold">{group.name}</span>
                 <span className="text-[#00ff9d]/60"> · {functionCount(group.summaries.length)} · {largestChangeText(group)}</span>
               </summary>
-              <SummaryTable summaries={group.summaries} onSelect={onSelect} repo={repo} caption={`Functions in ${group.name}`} context={context} showMemory={showMemory} trendMetric={trendMetric} />
+              <SummaryTable summaries={group.summaries} onSelect={onSelect} repo={repo} caption={`Functions in ${group.name}`} context={context} showMemory={showMemory} trendMetric={trendMetric} mode={mode} />
             </details>
           ))}
           {grouped.ungrouped.length > 0 && (
@@ -338,7 +392,7 @@ function FunctionsTableView({ summaries, onSelect, sourceKey, repo, context, sho
                 <span className="font-bold">Ungrouped functions</span>
                 <span className="text-[#00ff9d]/60"> · {functionCount(grouped.ungrouped.length)}</span>
               </summary>
-              <SummaryTable summaries={grouped.ungrouped} onSelect={onSelect} repo={repo} caption="Functions without a group" context={context} showMemory={showMemory} trendMetric={trendMetric} />
+              <SummaryTable summaries={grouped.ungrouped} onSelect={onSelect} repo={repo} caption="Functions without a group" context={context} showMemory={showMemory} trendMetric={trendMetric} mode={mode} />
             </details>
           )}
           {grouped.groups.length === 0 && grouped.ungrouped.length === 0 && (
@@ -360,10 +414,13 @@ interface HistoryRowProps {
   memoryFormat: ((value: number) => ShownNumber) | null;
   repo: GithubRepo | null;
   onOpen: (index: number) => void;
+  // The reader's note on this commit ('' for none).
+  note: string;
+  mode: ChangeMode;
 }
 
 // Memoized, so moving the highlight re-renders only the row it leaves and the row it reaches.
-const HistoryRow = memo(function HistoryRow({ row, index, highlighted, pinned, formats, memoryFormat, repo, onOpen }: HistoryRowProps) {
+const HistoryRow = memo(function HistoryRow({ row, index, highlighted, pinned, formats, memoryFormat, repo, onOpen, note, mode }: HistoryRowProps) {
   return (
     <tr
       aria-current={pinned ? 'true' : undefined}
@@ -385,7 +442,7 @@ const HistoryRow = memo(function HistoryRow({ row, index, highlighted, pinned, f
       <td className={`${td} text-[#00ff9d]/70`}><Time value={row.generatedAt} /></td>
       {row.present ? (
         <>
-          {COLUMNS.map(c => <MetricCell key={c.key} row={row} metric={c.key} format={formats[c.key]} />)}
+          {COLUMNS.map(c => <MetricCell key={c.key} row={row} metric={c.key} format={formats[c.key]} mode={mode} />)}
           {memoryFormat && <MemoryCell row={row} format={memoryFormat} />}
           <td className={`${td} text-right tabular-nums text-[#00ff9d]/70`}>{formatCap(row.pctOfNetworkCap)}</td>
         </>
@@ -394,6 +451,7 @@ const HistoryRow = memo(function HistoryRow({ row, index, highlighted, pinned, f
           {row.repeated ? REPEATED_NOTE : NOT_IN_SNAPSHOT}
         </td>
       )}
+      <td className="px-4 py-3 text-xs min-w-48 max-w-80 whitespace-normal break-words text-[#00ff9d]/80">{note}</td>
     </tr>
   );
 });
@@ -411,10 +469,13 @@ interface FunctionHistoryTableProps {
   onOpen: (index: number) => void;
   // Show a memory column: only when the history has a usable memory value.
   showMemory?: boolean;
+  // The reader's notes by commit (first seven characters).
+  commitNotes?: Record<string, string>;
+  mode: ChangeMode;
 }
 
 // Every snapshot's measurement of one function, newest first, so a jump can be traced to its commit.
-function FunctionHistoryTableView({ name, rows, onBack, context, repo, highlightedIndex, pinnedIndex, onOpen, showMemory = false }: FunctionHistoryTableProps) {
+function FunctionHistoryTableView({ name, rows, onBack, context, repo, highlightedIndex, pinnedIndex, onOpen, showMemory = false, commitNotes, mode }: FunctionHistoryTableProps) {
   const newestFirst = [...rows].reverse();
   const formats = useColumnFormats(rows);
   const memoryFormat = useMemoryFormat(rows);
@@ -426,7 +487,7 @@ function FunctionHistoryTableView({ name, rows, onBack, context, repo, highlight
             <History className="w-4 h-4" /> History: <span className="normal-case">{name}</span>
           </h3>
           <p className="text-[10px] text-[#00ff9d]/50 uppercase">
-            Newest first. Changes are against the previous snapshot that contained this function.
+            Newest first. Changes are against the snapshot chosen above; a rise from 0 has no percentage and is shown as a number.
           </p>
           <p className="text-[10px] text-[#00ff9d]/50 mt-1 max-w-3xl">{CAP_NOTE}</p>
         </div>
@@ -444,9 +505,10 @@ function FunctionHistoryTableView({ name, rows, onBack, context, repo, highlight
             <tr className="border-b border-[#00ff9d]/20">
               <th className={th} scope="col">Commit</th>
               <th className={th} scope="col">Generated</th>
-              {COLUMNS.map(c => <th key={c.key} className={`${th} text-right`} scope="col">{c.label}</th>)}
+              {COLUMNS.map(c => <th key={c.key} className={`${th} text-right`} scope="col">{c.label}<HelpTip help={helpFor(c.label)!} /></th>)}
               {showMemory && <th className={`${th} text-right`} scope="col">Memory bytes</th>}
-              <th className={`${th} text-right`} scope="col">Of network cap</th>
+              <th className={`${th} text-right`} scope="col">Of network cap<HelpTip help={helpFor('Of network cap')!} /></th>
+              <th className={th} scope="col">Your note</th>
             </tr>
           </thead>
           <tbody>
@@ -463,6 +525,8 @@ function FunctionHistoryTableView({ name, rows, onBack, context, repo, highlight
                   memoryFormat={showMemory ? memoryFormat : null}
                   repo={repo}
                   onOpen={onOpen}
+                  mode={mode}
+                  note={commitNotes?.[row.commit] ?? ''}
                 />
               );
             })}
@@ -546,7 +610,7 @@ export function SnapshotDetails({ detail, index, count, onMove, onClose }: Snaps
                   <th className={`${td} text-left text-[#00ff9d] font-bold`} scope="row">{name}</th>
                   {row.present ? (
                     <>
-                      {COLUMNS.map(c => <MetricCell key={c.key} row={row} metric={c.key} format={formats[c.key]} />)}
+                      {COLUMNS.map(c => <MetricCell key={c.key} row={row} metric={c.key} format={formats[c.key]} mode="percent" />)}
                       <td className={`${td} text-right tabular-nums text-[#00ff9d]/70`}>{formatCap(row.pctOfNetworkCap)}</td>
                     </>
                   ) : (

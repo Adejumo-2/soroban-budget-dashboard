@@ -21,7 +21,7 @@
 
 1. In the [Budget Gate GitHub Action](https://github.com/BudgetGate/soroban-budget-action) (`v0.2.0` or later), set `history-branch: budgetgate-history` and give the job `contents: write`.
 2. Push to your default branch. Each push appends that commit's snapshot to `history.json` on the `budgetgate-history` branch.
-3. Open [budgetgate-dashboard.vercel.app](https://budgetgate-dashboard.vercel.app/) and enter `https://raw.githubusercontent.com/<owner>/<repo>/budgetgate-history/history.json` in the `DATASOURCE_URL` box.
+3. Open [budgetgate-dashboard.vercel.app](https://budgetgate-dashboard.vercel.app/) and enter `https://raw.githubusercontent.com/<owner>/<repo>/budgetgate-history/history.json` in the **Data source URL** box.
 
 Until you enter a URL, the page shows built-in examples under a **Sample data** note. They are not measurements.
 
@@ -52,9 +52,32 @@ Each feature in a paragraph; the exact rules are in the [dashboard docs](https:/
 
 **Tables.** The latest measurement of every function, with its change and share of the network cap, optionally grouped by contract name; and, for one function, a row per snapshot so a jump can be traced to its commit.
 
+**Cost stability.** Each function's table row also says how stable its CPU instructions are: how often the value changed over the last 21 changes from the same network as the latest measurement, the usual (median) and largest percent change, and how the latest change compares with the 20 before it (for example, "larger than any of the last 20 changes"). A change from 0 counts as a change but has no percentage. It does not say whether the code or the network caused a change. Fewer than 3 measurements is too few to say.
+
 **Unknown is never 0.** A missing or `null` value is drawn as a gap and written as "not reported" or "not in this snapshot"; a sum over all functions is never taken over a partial set. Memory is not charted, because core records it as `null`.
 
-**Errors.** An unknown `schema_version` or a malformed file is an error naming the snapshot. A GitHub rate limit is shown as **RATE_LIMITED** with the time to try again, when GitHub gives one. A single snapshot gets a guide that explains its numbers and how to start a history.
+**Errors.** An unknown `schema_version` or a malformed file is an error naming the snapshot. A GitHub rate limit is shown as **Too many requests** with the time to try again, when GitHub gives one. A single snapshot gets a guide that explains its numbers and how to start a history.
+
+## Embed one chart
+
+`/embed.html` is a small, read-only page that shows one chart for the `source` and `function` in its address. Copy this into any page or wiki:
+
+```html
+<iframe
+  src="https://budgetgate-dashboard.vercel.app/embed.html?source=https%3A%2F%2Fraw.githubusercontent.com%2Fowner%2Frepo%2Fbudgetgate-history%2Fhistory.json&function=mint"
+  title="Budget Gate cost chart for mint"
+  width="720" height="420" loading="lazy"
+  style="border: 1px solid #ccc; max-width: 100%"
+></iframe>
+```
+
+- `source` is the same history URL or `github://owner/repo/branch/path` the dashboard takes. URL-encode it.
+- `function` is the function name to chart.
+- `metric` is optional: `cpu_instructions` (default), `read_bytes`, `write_bytes`, `read_entries` or `write_entries`.
+
+The page has no controls and links to the full dashboard. Errors and missing data are shown in the same small space.
+
+Only `embed.html` may be framed. The main page keeps `frame-ancestors 'none'` and `X-Frame-Options: DENY`; `embed.html` gets `frame-ancestors *` and no `X-Frame-Options` (that header cannot list allowed origins). Both pages share the rest of the security headers. `vercel.json` and the container's nginx files set these rules, and tests compare them.
 
 ## Limitations
 
@@ -87,7 +110,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the rules for changes and pull reques
 
 ## Deployment
 
-Vercel builds every pull request as a preview and deploys `main` to the live URL. `npm run build` writes a static site to `dist/`. `vercel.json` sets the response headers: a Content Security Policy (scripts from the site only; styles and fonts from the site and Google Fonts; data from any `https:` URL, since you choose the data source), no framing, `nosniff` and no referrer.
+Vercel builds every pull request as a preview and deploys `main` to the live URL. `npm run build` writes a static site to `dist/`. `vercel.json` sets the response headers: a Content Security Policy (scripts from the site only; styles and fonts from the site and Google Fonts; data from any `https:` URL, since you choose the data source), no framing except `/embed.html`, `nosniff` and no referrer.
 
 ## Self-hosting with a container
 
