@@ -1,3 +1,4 @@
+import { safeSource } from '../dataDetails';
 import { useEffect, useState } from 'react';
 import type { Snapshot } from '../api';
 
@@ -20,7 +21,8 @@ function PrintSummary({ source, latestSnapshot }: PrintSummaryProps) {
   // Snapshots written before core recorded metadata have no generated_at; their network is unknown.
   const network = latestSnapshot.generated_at && latestSnapshot.network ? latestSnapshot.network : 'not recorded';
   const rows: [string, string][] = [
-    ['Source', source || 'Sample data: built-in examples, not measurements of any contract'],
+    // A printout leaves the browser, so a token or password in the address is hidden, as in the data details.
+    ['Source', source ? safeSource(source) : 'Sample data: built-in examples, not measurements of any contract'],
     ['Network', network],
     ['Latest commit', latestSnapshot.commit_sha || 'not recorded'],
     ['Printed', printedAt.toLocaleString()],
