@@ -1,9 +1,10 @@
-import { memo, useContext, useMemo, useState } from 'react';
+import { memo, useContext, useMemo, useRef, useState } from 'react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine } from 'recharts';
 import { REGRESSION_LIMIT_PCT, riseKey } from '../metrics';
 import { pointIndex, SYNC_ID } from '../chartSync';
 import HelpTip from './HelpTip';
 import { helpFor } from '../metricHelp';
+import { downloadChartPng, findChartSvg } from '../exportPng';
 import type { RelativeBase, SeriesRow } from '../metrics';
 import { formatFull, formatTick, timeTicks, zoneLabel } from '../timeAxis';
 import { exactNumber, formatChange, shortNumber } from '../numbers';
@@ -129,6 +130,17 @@ function MetricChart({ title, unit, data, series, bases, fitAxis, pinnedIndex, o
   const settings = useContext(NumberSettingsContext);
   // The chart's units are the metrics' own: instructions, bytes or entries.
   const numberUnit = unit as Unit;
+  const sectionRef = useRef<HTMLElement>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const handleDownload = () => {
+    const svg = findChartSvg(sectionRef.current);
+    if (!svg) {
+      setExportError('The chart is not ready to export.');
+      return;
+    }
+    setExportError(null);
+    downloadChartPng(svg, title, data).catch(() => setExportError('Could not save the chart as PNG.'));
+  };
   const timed = times !== undefined && times.length > 0;
   // Time mode: each row carries its time, and the axis gets ticks on whole hours, days or months.
   const rows = useMemo(() => (timed ? data.map((row, i) => ({ ...row, time: times[i] })) : data), [timed, data, times]);
@@ -184,10 +196,21 @@ function MetricChart({ title, unit, data, series, bases, fitAxis, pinnedIndex, o
   const marked = markers && data.some(row => series.some(s => riseOf(row, s.key) !== null));
 
   return (
-    <section className="p-6 bg-black/40 border-t border-[#00ff9d]/20" aria-label={title}>
+    <section ref={sectionRef} className="p-6 bg-black/40 border-t border-[#00ff9d]/20" aria-label={title}>
+      {exportError && <p role="alert" className="text-[10px] text-[#ff0080] uppercase mb-2">{exportError}</p>}
       <ChartFullscreen
         title={title}
         available={reported}
+        actions={reported && (
+          <button
+            type="button"
+            onClick={handleDownload}
+            className="glass-button px-2 py-1 text-[10px] uppercase tracking-widest whitespace-nowrap focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00ff9d]"
+            aria-label={`Download ${title} chart as PNG`}
+          >
+            Download PNG
+          </button>
+        )}
         heading={
           <>
             {title}
