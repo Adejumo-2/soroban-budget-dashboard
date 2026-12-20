@@ -1,9 +1,9 @@
 import { memo, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { ArrowLeft, ChevronLeft, ChevronRight, ListTree, History, X } from 'lucide-react';
-import { groupFunctionSummaries, TREND_WINDOW } from '../metrics';
+import { groupFunctionSummaries, MIN_STABILITY_MEASUREMENTS, TREND_WINDOW } from '../metrics';
 import TrendLine from './TrendLine';
-import type { FunctionGroup, FunctionGroupSeparator, FunctionRow, FunctionSummary, MetricKey, SnapshotDetail } from '../metrics';
+import type { FunctionGroup, FunctionGroupSeparator, FunctionRow, FunctionStability, FunctionSummary, MetricKey, SnapshotDetail } from '../metrics';
 import {
   METRIC_COLUMNS, NOT_IN_LATEST, NOT_IN_SNAPSHOT, REPEATED_NOTE,
   formatCommit,
@@ -129,8 +129,44 @@ function readStoredGrouping(sourceKey: string): '' | FunctionGroupSeparator {
 const th = 'px-4 py-3 text-left text-[10px] font-bold uppercase tracking-widest text-[#00ff9d]/70 whitespace-nowrap';
 const td = 'px-4 py-3 text-xs whitespace-nowrap';
 
-// The value and its change, shared by the table cell and the card, so the two cannot differ.
-function MetricValue({ row, metric, format, mode }: { row: FunctionRow; metric: MetricKey; format: (value: number) => ShownNumber; mode: ChangeMode }) {
+// What the Cost stability column measures (see functionStability in metrics.ts).
+const STABILITY_HELP = {
+  id: 'stability',
+  label: 'Cost stability',
+  text: 'How often and how much CPU instructions changed between consecutive measurements, using the last 21 changes from the same network as the latest measurement. Usual size is the median absolute percent change; a change from 0 has no percentage. The latest change is compared with the 20 changes before it. This does not say whether the code or the network caused a change. Fewer than 3 measurements is too few to say.',
+};
+
+// An unsigned percent for a magnitude: '2.5%' or '±0%'.
+function formatMagnitude(pct: number): string {
+  return formatChange(pct)?.replace(/^[+-]/, '') ?? '';
+}
+
+// The cell text: how often the cost changed, the usual and largest sizes, and how the latest
+// change compares with the earlier ones.
+function stabilityText(stability: FunctionStability): string {
+  if (!stability.enough) {
+    return stability.measurements === 0
+      ? 'No measurements'
+      : `Too few measurements (${stability.measurements} of ${MIN_STABILITY_MEASUREMENTS} needed)`;
+  }
+  const parts = [`Changed in ${stability.changedCount} of ${stability.changes} steps between measurements`];
+  if (stability.usualAbsPct !== null) parts.push(`usual size ${formatMagnitude(stability.usualAbsPct)}`);
+  if (stability.largestAbsPct !== null) parts.push(`largest ${formatMagnitude(stability.largestAbsPct)}`);
+  const latest = stability.latest;
+  if (latest) {
+    if (!latest.changed) parts.push('latest unchanged');
+    else if (latest.pct === null) parts.push('latest is a change from 0 (no percentage)');
+    else {
+      const change = `latest ${formatChange(latest.pct)}`;
+      if (latest.largerThanAll) parts.push(`${change} is larger than any of the last ${latest.compared} changes`);
+      else if (latest.compared > 0) parts.push(`${change} is larger than ${latest.smaller} of the last ${latest.compared} changes`);
+      else parts.push(change);
+    }
+  }
+  return parts.join(' · ');
+}
+
+function MetricCell({ row, metric, format, mode }: { row: FunctionRow; metric: MetricKey; format: (value: number) => ShownNumber; mode: ChangeMode }) {
   const value = row.values[metric];
   const measured = { delta: row.change[metric], pct: row.changePct[metric], base: row.base[metric] };
   const change = formatMetricChange(metric, measured, mode);
@@ -308,6 +344,7 @@ function SummaryTable({
           <tr className="border-b border-[#00ff9d]/20">
             <th className={th} scope="col">Function</th>
             <th className={th} scope="col">Measured at</th>
+            <th className={th} scope="col">Cost stability<HelpTip help={STABILITY_HELP} /></th>
             {trendMetric && <th className={`${th} ${trendCell}`} scope="col">Trend, last {TREND_WINDOW}</th>}
             {COLUMNS.map(c => <th key={c.key} className={`${th} text-right`} scope="col">{c.label}<HelpTip help={helpFor(c.label)!} /></th>)}
             {showMemory && <th className={`${th} text-right`} scope="col">Memory bytes</th>}
@@ -315,7 +352,7 @@ function SummaryTable({
           </tr>
         </thead>
         <tbody>
-          {summaries.map(({ name, latest, inLatestSnapshot, recent }) => (
+          {summaries.map(({ name, latest, inLatestSnapshot, recent, stability }) => (
             <tr key={name} className="border-b border-[#00ff9d]/10 hover:bg-[#00ff9d]/5">
               <th className={`${td} text-left`} scope="row">
                 <button
@@ -332,6 +369,7 @@ function SummaryTable({
                 {formatCommit(latest.commit)}
                 {!inLatestSnapshot && <span className="ml-2 text-[#ff0080] uppercase">{NOT_IN_LATEST}</span>}
               </td>
+              <td className={`${td} text-[#00ff9d]/70 whitespace-normal min-w-48`}>{stabilityText(stability)}</td>
               {trendMetric && (
                 <td className={`${td} ${trendCell}`}>
                   <TrendLine values={recent.map(r => r.values[trendMetric])} label={trendLabel} />
@@ -344,7 +382,7 @@ function SummaryTable({
                   <td className={`${td} text-right tabular-nums text-[#00ff9d]/70`}>{formatCap(latest.pctOfNetworkCap)}</td>
                 </>
               ) : (
-                <td className={`${td} text-[#ff0080] uppercase`} colSpan={COLUMNS.length + (showMemory ? 2 : 1)}>{REPEATED_NOTE}</td>
+                <td className={`${td} text-[#ff0080] uppercase`} colSpan={COLUMNS.length + (showMemory ? 3 : 2)}>{REPEATED_NOTE}</td>
               )}
             </tr>
           ))}
@@ -404,6 +442,9 @@ function FunctionsTableView({ summaries, onSelect, sourceKey, context, showMemor
             Latest measurement of each function, with the change against the snapshot chosen above. Select a function for its full history.
           </p>
           <p className="text-[10px] text-[#00ff9d]/50 mt-1 max-w-3xl">{CAP_NOTE}</p>
+          <p className="text-[10px] text-[#00ff9d]/50 mt-1 max-w-3xl">
+            Cost stability uses CPU instructions from the same network: how often the value changed over the last 21 changes, the usual (median) and largest percent change, and how the latest change compares with the 20 before it. It does not say whether the code or the network caused a change.
+          </p>
         </div>
         <div data-print="hide" className="flex flex-col sm:flex-row gap-4 shrink-0">
         <div className="hidden sm:block">
