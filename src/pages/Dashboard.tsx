@@ -1,7 +1,7 @@
 import { useState, useMemo, useCallback, useRef } from 'react';
-import { Zap, Clock, FlaskConical, ScanSearch } from 'lucide-react';
+import { ChevronDown, Zap, Clock, FlaskConical, ScanSearch } from 'lucide-react';
 import type { SnapshotHistory } from '../api';
-import { comparisonRows, functionHistory, functionKey, functionSummaries, hasCpuRegression, MAX_COMPARED, METRIC_KEYS, snapshotDetail, toChartPoints, toRelativePoints } from '../metrics';
+import { comparisonRows, functionHistory, functionKey, functionSummaries, detectRegressions, MAX_COMPARED, METRIC_KEYS, snapshotDetail, snapshotNetwork, summarizeNetworks, toChartPoints, toRelativePoints } from '../metrics';
 import type { ChartPoint, MetricKey } from '../metrics';
 import Header from '../components/Header';
 import ErrorBoundary from '../components/ErrorBoundary';
@@ -81,11 +81,35 @@ interface HistoryViewProps {
   axisModes: AxisModes;
   onAxisModesChange: (chartIds: string[], mode: AxisMode) => void;
   sourceKey: string;
+  // The network whose snapshots are shown; null is the newest snapshot's network.
+  selectedNetwork: string | null;
+  onSelectNetwork: (network: string) => void;
 }
 
 // The loaded history, which has at least one snapshot.
-function HistoryView({ history, fetchInfo, isSample, selection, onSelectionChange, range, onRangeChange, relative, onRelativeChange, axisModes, onAxisModesChange, sourceKey }: HistoryViewProps) {
-  const { snapshots } = history;
+function HistoryView({ history, fetchInfo, isSample, selection: requestedSelection, onSelectionChange, range, onRangeChange, relative, onRelativeChange, axisModes, onAxisModesChange, sourceKey, selectedNetwork, onSelectNetwork }: HistoryViewProps) {
+  // Only recorded networks are offered: a snapshot without one (written before core recorded it)
+  // does not split the history, and with two or more networks it is hidden, since it cannot be placed.
+  const recorded = useMemo(() => history.snapshots.filter(s => s.network), [history.snapshots]);
+  const networkGroups = useMemo(() => summarizeNetworks(recorded), [recorded]);
+  const defaultNetwork = snapshotNetwork(recorded[recorded.length - 1] ?? history.snapshots[history.snapshots.length - 1]);
+  const activeNetwork = selectedNetwork !== null && networkGroups.some(g => g.network === selectedNetwork)
+    ? selectedNetwork
+    : defaultNetwork;
+  // With more than one network, only the chosen network's snapshots are shown and compared (#116).
+  const snapshots = useMemo(
+    () => (networkGroups.length > 1
+      ? history.snapshots.filter(s => s.network === activeNetwork)
+      : history.snapshots),
+    [history.snapshots, networkGroups.length, activeNetwork]
+  );
+  const omittedCount = history.snapshots.length - snapshots.length;
+  // A function the chosen network never measured is dropped from the selection.
+  const selection = useMemo(() => {
+    const measured = new Set(snapshots.flatMap(s => s.functions.map(f => f.name)));
+    return requestedSelection.every(name => measured.has(name)) ? requestedSelection : requestedSelection.filter(name => measured.has(name));
+  }, [snapshots, requestedSelection]);
+  const droppedSelection = useMemo(() => requestedSelection.filter(name => !selection.includes(name)), [requestedSelection, selection]);
   // A range from another history may not fit this one.
   const visibleRange = useMemo<IndexRange>(
     () => (range && range.endIndex < snapshots.length ? range : { startIndex: 0, endIndex: snapshots.length - 1 }),
@@ -133,7 +157,7 @@ function HistoryView({ history, fetchInfo, isSample, selection, onSelectionChang
   );
   const trends = useMemo(() => findTrends(snapshots), [snapshots]);
   const capRuleUsable = useMemo(() => capRuleApplies(snapshots), [snapshots]);
-  const hasRegression = useMemo(() => hasCpuRegression(snapshots), [snapshots]);
+  const regression = useMemo(() => detectRegressions(snapshots), [snapshots]);
 
   // Snapshot indexes into the whole history: the commit under the pointer on any chart, and the
   // one chosen for comparison, which stays marked and opens its details until it is released.
@@ -218,8 +242,7 @@ function HistoryView({ history, fetchInfo, isSample, selection, onSelectionChang
 
       <StatusCards
         latestSnapshot={snapshots[snapshots.length - 1]}
-        hasRegression={hasRegression}
-        hasComparison={snapshots.length >= 2}
+        regression={regression}
         functionCount={allFunctions.length}
       />
 
@@ -231,7 +254,7 @@ function HistoryView({ history, fetchInfo, isSample, selection, onSelectionChang
 
       {/* Charts Section */}
       <div className="glass-panel overflow-hidden">
-        <div className="p-6 border-b border-[#00ff9d]/20 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-[#00ff9d]/5">
+        <div className="p-6 border-b border-[#00ff9d]/20 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 bg-[#00ff9d]/5">
           <div>
             <h2 className="text-lg font-bold text-[#00ff9d] flex items-center gap-2 uppercase tracking-widest">
               <Zap className="w-5 h-5" />
@@ -244,9 +267,45 @@ function HistoryView({ history, fetchInfo, isSample, selection, onSelectionChang
                   ? <>&gt; Comparing: <span className="normal-case">{selection.join(', ')}</span></>
                   : <>&gt; Vector footprint: <span className="normal-case">{selectedFunction}</span></>}
             </p>
+            {droppedSelection.length > 0 && (
+              <p role="status" className="text-[#ff0080] text-xs mt-2 uppercase">
+                {droppedSelection.length === 1 ? `Function "${droppedSelection[0]}" is` : `Functions ${droppedSelection.map(n => `"${n}"`).join(', ')} are`} not present on {activeNetwork}; {selection.length === 0 ? 'showing all functions.' : 'left out of the comparison.'}
+              </p>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
+          {networkGroups.length > 1 && (
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center gap-3">
+                <label htmlFor="network-select" className="text-xs text-[#00ff9d] font-bold uppercase tracking-widest">NETWORK:</label>
+                <div className="relative w-full sm:w-72">
+                  <select
+                    id="network-select"
+                    value={activeNetwork}
+                    onChange={(e) => onSelectNetwork(e.target.value)}
+                    className="glass-input text-[#00ff9d] text-xs block w-full p-2 pr-10 outline-none appearance-none cursor-pointer uppercase font-mono"
+                  >
+                    {networkGroups.map(g => {
+                      const lastTime = g.lastGeneratedAt ? new Date(g.lastGeneratedAt).toLocaleString() : 'unknown';
+                      const snapWord = g.count === 1 ? 'snapshot' : 'snapshots';
+                      return (
+                        <option key={g.network} value={g.network} className="bg-[#030303]">
+                          {g.network} ({g.count} {snapWord}, last {lastTime})
+                        </option>
+                      );
+                    })}
+                  </select>
+                  <ChevronDown className="w-4 h-4 text-[#00ff9d] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                </div>
+              </div>
+              {omittedCount > 0 && (
+                <p className="text-[10px] text-[#00ff9d]/60 uppercase">
+                  {omittedCount} {omittedCount === 1 ? 'snapshot' : 'snapshots'} on other networks hidden.
+                </p>
+              )}
+            </div>
+          )}
           <button
             type="button"
             onClick={() => openSnapshot(snapshots.length - 1)}
@@ -454,8 +513,15 @@ function Dashboard() {
     });
   }, []);
 
+  // Kept while reloading the same source; reset when opening another source.
+  const [selectedNetwork, setSelectedNetwork] = useState<string | null>(null);
+
   // Loading a source, or the same one again, shows the whole history.
-  const applySource = useCallback((next: string) => { setRange(null); load(next); }, [load]);
+  const applySource = useCallback((next: string) => {
+    if (next !== source) setSelectedNetwork(null);
+    setRange(null);
+    load(next);
+  }, [load, source]);
 
   // Sources that loaded, kept in this browser only. A source is remembered once it loads.
   const [recentSources, setRecentSources] = useState<string[]>(() => loadRecentSources());
@@ -488,6 +554,8 @@ function Dashboard() {
           onRelativeChange={setRelative}
           axisModes={axisModes}
           onAxisModesChange={changeAxisModes}
+          selectedNetwork={selectedNetwork}
+          onSelectNetwork={setSelectedNetwork}
         />
       );
     }
