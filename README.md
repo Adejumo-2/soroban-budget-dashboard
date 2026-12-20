@@ -172,9 +172,22 @@ npm run lint      # oxlint
 npm test          # Vitest
 npm run test:coverage  # Vitest with a coverage summary (CI runs this)
 npm run build     # type-check, then build into dist/
+npm run preview   # serve dist/ with the headers from vercel.json
+npm run test:headers  # check the built site and its headers (after npm run build)
 npm run screenshots  # rebuild and retake .github/screenshots/ (needs: npx playwright-core install chromium)
 npm run generate-history  # invented test data into generated/ (see CONTRIBUTING.md)
 ```
+
+### Check a history file
+
+[`public/history.schema.json`](public/history.schema.json) describes the history wrapper the dashboard loads (`{"snapshots": [...]}`) and is served at <https://budgetgate-dashboard.vercel.app/history.schema.json>. Snapshot fields follow core's [`SCHEMA.md`](https://github.com/BudgetGate/soroban-budget-core/blob/main/SCHEMA.md). To check a file on the command line:
+
+```bash
+curl -sO https://budgetgate-dashboard.vercel.app/history.schema.json
+npx --yes ajv-cli@5 validate --spec=draft2020 -s history.schema.json -d history.json
+```
+
+The app also loads a single snapshot or a JSON array of snapshots; the schema describes the `{"snapshots": [...]}` wrapper.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the rules for changes and pull requests.
 
