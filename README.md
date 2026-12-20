@@ -42,7 +42,9 @@ Each feature in a paragraph; the exact rules are in the [dashboard docs](https:/
 
 **Networks.** When a history holds snapshots from more than one network, a selector picks one (the newest snapshot's network at first), says how many snapshots it hides, and every card, alert, chart and table follows it. A snapshot with no recorded network is not a network of its own: it is shown when the history has one network and hidden when it has more.
 
-**Trend alerts.** Slow growth that the single-commit card misses, for functions in the latest snapshot: a function projected to reach 80% of a network cap within 10 commits, and a metric that rose in each of the last 3 measurements by 10% or more in total. Each alert shows its numbers and opens the function's history.
+**Trend alerts.** Slow growth that the single-commit card misses, for functions in the latest snapshot: a function projected to reach 80% of a network cap within 10 commits, and a metric that rose in each of the last 3 measurements by 10% or more in total. Each alert shows its numbers and opens the function's history. The panel and the charts link to the guide to [reading the charts](https://budgetgate.github.io/docs/dashboard/reading-charts).
+
+**Download.** Above the charts, **Whole history** saves the loaded history as a `history.json` this page can load again, and **Only what is shown** saves the chosen functions and range. A part, and sample data, say so in the file's `dashboard_note`. The file name has the project and the day of the download.
 
 **Top movers and function changes.** The largest rises and falls of a metric over the last commit, the last 10 or the whole history; and each commit that added or removed functions, with a possible rename when the two share a fixture.
 
@@ -58,7 +60,7 @@ Each feature in a paragraph; the exact rules are in the [dashboard docs](https:/
 
 - **Public repositories only.** The dashboard has no token, so it cannot read private repositories, and `github://` sources share GitHub's limit of 60 unauthenticated requests per hour per IP address.
 - **Needs the Action's history.** Charts over time need the Action's `history-branch` input (since `v0.2.0`), which keeps the last 200 snapshots.
-- **Caching.** A `github://` history is reused for as long as GitHub says it is fresh (60 s on the Contents API); the page says when it was fetched. An `https://` source is left to the browser's cache: raw.githubusercontent.com may show the same copy for up to 5 minutes. The refresh button reloads even when the URL is unchanged.
+- **Caching.** A `github://` history is reused for as long as GitHub says it is fresh (60 s on the Contents API); the page says when it was fetched. An `https://` source is left to the browser's cache: raw.githubusercontent.com may show the same copy for up to 5 minutes. The refresh button reloads even when the URL is unchanged. The page stays visible meanwhile; if the refresh fails, the old data stays with the reason and the time it was loaded.
 - **Fixed thresholds.** The 10% regression check, and the alerts' 80% and 10%, match core's defaults; the dashboard does not read your own flags.
 - **Cap alerts** need 5 measurements with a cap figure (snapshots made before core read network caps have none), and cannot say which metric is closing in on its cap.
 
@@ -78,6 +80,7 @@ npm test          # Vitest
 npm run test:coverage  # Vitest with a coverage summary (CI runs this)
 npm run build     # type-check, then build into dist/
 npm run screenshots  # rebuild and retake .github/screenshots/ (needs: npx playwright-core install chromium)
+npm run generate-history  # invented test data into generated/ (see CONTRIBUTING.md)
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the rules for changes and pull requests.

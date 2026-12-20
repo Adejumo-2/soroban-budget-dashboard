@@ -9,6 +9,7 @@ import CapProjectionChart from './CapProjectionChart';
 import { formatDecimal, METRIC_UNITS, numberFormatter } from '../numbers';
 import { NumberSettingsContext } from '../numberContext';
 import { Num } from './Num';
+import { ALERT_GUIDE_URL } from '../docsLinks';
 
 const oneDecimal = (n: number) => formatDecimal(n);
 // The muted list names the value it was muted at in plain digits (#217).
@@ -184,6 +185,9 @@ function TrendAlerts({ trends, capRuleApplies, snapshotCount, onSelect, sourceKe
             : 'This data source address looks like it holds a token, so muted alerts are not saved and last only until the page is reloaded. A muted alert comes back when its value gets worse.'}
         </p>
       )}
+      <a href={ALERT_GUIDE_URL} target="_blank" rel="noopener noreferrer" className="inline-block mt-2 text-xs text-[#00ff9d] underline hover:text-white">
+        What an alert means and what to do
+      </a>
     </section>
   );
 }

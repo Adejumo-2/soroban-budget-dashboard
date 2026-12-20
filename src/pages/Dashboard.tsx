@@ -4,6 +4,8 @@ import type { SnapshotHistory } from '../api';
 import { comparisonRows, functionHistory, functionKey, functionSummaries, detectRegressions, MAX_COMPARED, METRIC_KEYS, snapshotDetail, snapshotNetwork, summarizeNetworks, toChartPoints, toRelativePoints } from '../metrics';
 import type { ChartPoint, MetricKey } from '../metrics';
 import Header from '../components/Header';
+import DownloadHistory from '../components/DownloadHistory';
+import RefreshFailed from '../components/RefreshFailed';
 import ErrorBoundary from '../components/ErrorBoundary';
 import CompareProjects from '../components/CompareProjects';
 import HistoryRange from '../components/HistoryRange';
@@ -32,6 +34,8 @@ import { formatTime, loadTimeSettings, saveTimeSettings } from '../time';
 import type { TimeSettings } from '../time';
 import { capRuleApplies, findTrends } from '../trends';
 import { clearRecentSources, forgetRecentSource, loadRecentSources, rememberRecentSource } from '../recentSources';
+import { CHART_GUIDE_URL } from '../docsLinks';
+import { notMeasured } from '../historyFile';
 import { useHistory } from '../useHistory';
 import type { FetchInfo, HistoryState } from '../useHistory';
 import type { MetricSeries } from '../components/MetricChart';
@@ -80,7 +84,6 @@ function announcement(point: ChartPoint): string {
 interface HistoryViewProps {
   history: SnapshotHistory;
   fetchInfo: FetchInfo | null;
-  isSample: boolean;
   // No names: all functions (the sum). One name: that function. Several: compared side by side.
   selection: string[];
   onSelectionChange: (selection: string[]) => void;
@@ -97,12 +100,12 @@ interface HistoryViewProps {
   // The network whose snapshots are shown; null is the newest snapshot's network.
   selectedNetwork: string | null;
   onSelectNetwork: (network: string) => void;
-  // The data source as entered ('' is the sample data), for the data details panel.
+  // The data source as entered ('' is the sample data), for the data notes, details and downloads.
   source: string;
 }
 
 // The loaded history, which has at least one snapshot.
-function HistoryView({ history, fetchInfo, isSample, selection: requestedSelection, onSelectionChange, range, onRangeChange, relative, onRelativeChange, axisModes, onAxisModesChange, sourceKey, selectedNetwork, onSelectNetwork, source }: HistoryViewProps) {
+function HistoryView({ history, fetchInfo, selection: requestedSelection, onSelectionChange, range, onRangeChange, relative, onRelativeChange, axisModes, onAxisModesChange, sourceKey, selectedNetwork, onSelectNetwork, source }: HistoryViewProps) {
   // Only recorded networks are offered: a snapshot without one (written before core recorded it)
   // does not split the history, and with two or more networks it is hidden, since it cannot be placed.
   const recorded = useMemo(() => history.snapshots.filter(s => s.network), [history.snapshots]);
@@ -247,16 +250,20 @@ function HistoryView({ history, fetchInfo, isSample, selection: requestedSelecti
     .map(id => axisModes[id] ?? (zoomed ? 'fit' : DEFAULT_AXIS_MODE));
   const sharedAxisMode = shownModes.every(mode => mode === shownModes[0]) ? shownModes[0] : null;
 
+  const invented = source ? notMeasured(history) : 'sample';
+
   return (
     <NumberSettingsContext.Provider value={numberSettings}>
     <div className="animate-in fade-in slide-in-from-bottom-4 duration-700 ease-out fill-mode-both" onCopy={copyExactNumbers}>
-      {isSample && (
-        <div role="note" aria-label="Sample data" className="glass-panel p-6 mb-8 border border-[#ff0080] bg-[#ff0080]/5 flex items-start gap-4">
+      {invented && (
+        <div role="note" aria-label={invented === 'sample' ? 'Sample data' : 'Generated data'} className="glass-panel p-6 mb-8 border border-[#ff0080] bg-[#ff0080]/5 flex items-start gap-4">
           <FlaskConical className="w-6 h-6 text-[#ff0080] shrink-0" />
           <div>
-            <h2 className="text-sm font-bold text-[#ff0080] tracking-widest uppercase mb-1">Sample data</h2>
+            <h2 className="text-sm font-bold text-[#ff0080] tracking-widest uppercase mb-1">{invented === 'sample' ? 'Sample data' : 'Generated data'}</h2>
             <p className="text-xs text-[#00ff9d]/80 leading-relaxed">
-              These numbers are built-in examples, not measurements of any contract. Enter a data source URL above to load real snapshots.
+              {invented === 'sample'
+                ? 'These numbers are built-in examples, not measurements of any contract. Enter a data source URL above to load real snapshots.'
+                : 'These numbers were made by the test data generator. They are not measurements of any contract.'}
             </p>
           </div>
         </div>
@@ -315,6 +322,9 @@ function HistoryView({ history, fetchInfo, isSample, selection: requestedSelecti
                 {droppedSelection.length === 1 ? `Function "${droppedSelection[0]}" is` : `Functions ${droppedSelection.map(n => `"${n}"`).join(', ')} are`} not present on {activeNetwork}; {selection.length === 0 ? 'showing all functions.' : 'left out of the comparison.'}
               </p>
             )}
+            <a href={CHART_GUIDE_URL} target="_blank" rel="noopener noreferrer" className="inline-block mt-2 text-xs text-[#00ff9d] underline hover:text-white">
+              How to read these charts
+            </a>
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
@@ -433,6 +443,8 @@ function HistoryView({ history, fetchInfo, isSample, selection: requestedSelecti
 
         {snapshots.length > 1 && <HistoryRange data={panorama} range={visibleRange} onChange={onRangeChange} />}
 
+        <DownloadHistory history={history} source={source} selection={{ functions: selection, ...visibleRange }} />
+
         <div ref={chartsRef} tabIndex={-1} aria-label="Charts" className="outline-none">
         <p className="px-6 pt-4 text-[10px] text-[#00ff9d]/50 uppercase">
           Point at a commit to see it on every chart. Select it to keep it marked and open its details.
@@ -543,11 +555,12 @@ function HistoryView({ history, fetchInfo, isSample, selection: requestedSelecti
 }
 
 function Dashboard() {
-  const { source, state, load } = useHistory();
+  const { source, state, refresh, load } = useHistory();
   // Kept here, so the selection survives loading another source.
   const [selection, setSelection] = useState<string[]>([]);
-  // The section of the history the charts show; null is the whole history.
-  const [range, setRange] = useState<IndexRange | null>(null);
+  // The section the charts show and the history it was chosen on. Any other history, from another
+  // source or a refresh that brought new data, is shown whole.
+  const [range, setRange] = useState<{ history: SnapshotHistory; section: IndexRange | null } | null>(null);
   // Kept across functions and sources.
   const [relative, setRelative] = useState(false);
   // Local time or UTC, readable or sortable: kept in this browser.
@@ -573,12 +586,20 @@ function Dashboard() {
   // Kept while reloading the same source; reset when opening another source.
   const [selectedNetwork, setSelectedNetwork] = useState<string | null>(null);
 
-  // Loading a source, or the same one again, shows the whole history.
+  const history = state.status === 'ready' ? state.history : null;
+  const changeRange = useCallback(
+    (section: IndexRange | null) => { if (history) setRange({ history, section }); },
+    [history]
+  );
+  // Another source shows the whole history and its newest network; reloading the same source keeps
+  // the range until new data arrives (the range belongs to the history it was chosen on).
   const applySource = useCallback((next: string) => {
-    if (next !== source) setSelectedNetwork(null);
-    setRange(null);
+    if (next !== source) {
+      setRange(null);
+      setSelectedNetwork(null);
+    }
     load(next);
-  }, [load, source]);
+  }, [source, load]);
 
   // Sources that loaded, kept in this browser only. A source is remembered once it loads.
   const [recentSources, setRecentSources] = useState<string[]>(() => loadRecentSources());
@@ -601,13 +622,12 @@ function Dashboard() {
         <HistoryView
           history={current.history}
           fetchInfo={current.fetchInfo}
-          isSample={!source}
+          source={source}
           selection={selection}
           onSelectionChange={setSelection}
           sourceKey={source || 'sample-data'}
-          source={source}
-          range={range}
-          onRangeChange={setRange}
+          range={range?.history === current.history ? range.section : null}
+          onRangeChange={changeRange}
           relative={relative}
           onRelativeChange={setRelative}
           axisModes={axisModes}
@@ -621,11 +641,12 @@ function Dashboard() {
 
   return (
     <div className="min-h-screen p-4 md:p-8 relative z-10 selection:bg-[#00ff9d] selection:text-black">
-      <Header onApplySource={applySource} recentSources={recentSources} onRemoveRecent={removeRecent} onClearRecent={clearRecent} />
+      <Header onApplySource={applySource} recentSources={recentSources} onRemoveRecent={removeRecent} onClearRecent={clearRecent} refreshing={refresh?.status === 'refreshing'} />
 
       <TimeSettingsContext.Provider value={timeSettings}>
         <main className="max-w-7xl mx-auto space-y-8 relative z-10 font-mono">
           <TimeControls settings={timeSettings} onChange={changeTimeSettings} />
+          {refresh?.status === 'failed' && <RefreshFailed refresh={refresh} />}
           {content(state)}
           {/* Its own source, state and error boundary, so a failure on one side leaves the other alone. */}
           <ErrorBoundary level="section" sectionName="Project comparison">
