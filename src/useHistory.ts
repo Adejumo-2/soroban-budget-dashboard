@@ -42,23 +42,16 @@ interface Loaded {
   loadedAt: Date;
 }
 
-// Loads the history of a source: '' is the sample data, shown first. load() with the same source
-// reloads it: the loaded history stays in `state` and `refresh` says how the reload is going.
-// Loading another source drops the old history at once.
-export function useHistory(): {
-  source: string;
-  state: HistoryState;
-  refresh: RefreshState | null;
-  load: (source: string) => void;
-} {
-  // Every load is a new object, and a result counts only for the load it belongs to, so an old
-  // answer can never be shown for a newer request.
-  const [request, setRequest] = useState({ source: '' });
+// Every load is a new object, and a result counts only for the load it belongs to, so an old
+// answer can never be shown for a newer request. A null request loads nothing.
+function useHistoryRequest(initial: { source: string } | null) {
+  const [request, setRequest] = useState(initial);
   const [result, setResult] = useState<{ request: object; state: HistoryState; at: Date } | null>(null);
   // The last history that loaded, for as long as its source is the current one.
   const [loaded, setLoaded] = useState<Loaded | null>(null);
 
   useEffect(() => {
+    if (!request) return;
     let current = true;
     const finish = (state: HistoryState) => {
       if (!current) return;
@@ -78,17 +71,49 @@ export function useHistory(): {
     setLoaded(previous => (previous?.source === source ? previous : null));
     setRequest({ source });
   }, []);
+  const clear = useCallback(() => {
+    setLoaded(null);
+    setRequest(null);
+  }, []);
 
-  const answer = result?.request === request ? result : null;
-  let state = answer?.state ?? LOADING;
+  const answer = request && result?.request === request ? result : null;
+  // The state of the current request alone.
+  const latest = request && (answer?.state ?? LOADING);
+  // The same, except that a reload of the same source keeps the history that loaded last, and
+  // `refresh` says how the reload is going.
+  let state = latest;
   let refresh: RefreshState | null = null;
-  if (loaded && state.status === 'loading') {
+  if (loaded && state?.status === 'loading') {
     state = loaded.state;
     refresh = REFRESHING;
-  } else if (loaded && answer && (state.status === 'failed' || state.status === 'rate-limited')) {
-    refresh = { status: 'failed', error: state.error, failedAt: answer.at, loadedAt: loaded.loadedAt };
+  } else if (loaded && answer && (answer.state.status === 'failed' || answer.state.status === 'rate-limited')) {
+    refresh = { status: 'failed', error: answer.state.error, failedAt: answer.at, loadedAt: loaded.loadedAt };
     state = loaded.state;
   }
+  return { request, latest, state, refresh, load, clear };
+}
 
-  return { source: request.source, state, refresh, load };
+// Loads the history of a source: '' is the sample data, shown first. load() with the same source
+// reloads it: the loaded history stays in `state` and `refresh` says how the reload is going.
+// Loading another source drops the old history at once.
+export function useHistory(): {
+  source: string;
+  state: HistoryState;
+  refresh: RefreshState | null;
+  load: (source: string) => void;
+} {
+  const { request, state, refresh, load } = useHistoryRequest({ source: '' });
+  return { source: request?.source ?? '', state: state ?? LOADING, refresh, load };
+}
+
+// A second, independent history, empty until a source is loaded: its loading and errors never
+// touch the first. clear() empties it again.
+export function useSecondHistory(): {
+  source: string | null;
+  state: HistoryState | null;
+  load: (source: string) => void;
+  clear: () => void;
+} {
+  const { request, latest, load, clear } = useHistoryRequest(null);
+  return { source: request?.source ?? null, state: latest, load, clear };
 }
