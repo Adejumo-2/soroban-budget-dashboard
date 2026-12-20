@@ -2,12 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { formatChange, formatDelta, formatPercent, isSmallBase, loadChangeMode, saveChangeMode, unitName } from './changeFormat';
 
 describe('change wording', () => {
-  it('always shows the sign and uses separators', () => {
+  it('always shows the sign, and numbers have separators', () => {
     expect(formatDelta(1234567)).toBe('+1,234,567');
     expect(formatDelta(-1000)).toBe('-1,000');
     expect(formatDelta(0)).toBe('±0');
-    expect(formatPercent(12345.64)).toBe('+12,345.6%');
-    expect(formatPercent(-0.04)).toBe('±0%');
+    expect(formatPercent(12345.64)).toBe('+12345.6%');
+    // A small real change never reads as zero (numbers.ts): this is the rule everywhere on the page.
+    expect(formatPercent(-0.04)).toBe('-0.04%');
     expect(formatPercent(-7.26)).toBe('-7.3%');
   });
 

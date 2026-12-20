@@ -1,4 +1,5 @@
 import type { MetricKey } from './metrics';
+import { formatChange as formatPercentChange } from './numbers';
 
 // How a change is written: as a percentage, as a number, or both.
 export type ChangeMode = 'percent' | 'number' | 'both';
@@ -52,7 +53,6 @@ const SMALL_BASE: Record<MetricKey, number> = {
 const LARGE_RELATIVE_CHANGE = 50;
 
 const integer = new Intl.NumberFormat('en-US');
-const oneDecimal = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
 
 // The sign is always shown, so a reader never has to guess the direction.
 export function formatDelta(delta: number): string {
@@ -61,10 +61,9 @@ export function formatDelta(delta: number): string {
   return `${rounded > 0 ? '+' : '-'}${integer.format(Math.abs(rounded))}`;
 }
 
+// The same wording and rounding as everywhere else a percent change is written (numbers.ts).
 export function formatPercent(pct: number): string {
-  const rounded = Math.round(pct * 10) / 10;
-  if (rounded === 0) return '±0%';
-  return `${rounded > 0 ? '+' : '-'}${oneDecimal.format(Math.abs(rounded))}%`;
+  return formatPercentChange(pct) ?? '';
 }
 
 // A metric change against its base: `delta` is value - base, `pct` is null when the base is 0 or unknown.
