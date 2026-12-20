@@ -4,11 +4,12 @@ import { groupFunctionSummaries } from '../metrics';
 import type { FunctionGroup, FunctionGroupSeparator, FunctionRow, FunctionSummary, MetricKey, SnapshotDetail } from '../metrics';
 import {
   METRIC_COLUMNS, NOT_IN_LATEST, NOT_IN_SNAPSHOT, REPEATED_NOTE,
-  formatCap, formatChange, formatCommit, formatGenerated, formatValue,
+  formatCap, formatChange, formatCommit, formatValue,
   functionsTable, historyTable, toCsv, toMarkdown, toPlainText,
 } from '../tableExport';
 import type { ExportContext, ExportTable } from '../tableExport';
 import CopyActions from './CopyActions';
+import { Time } from './Time';
 
 const COLUMNS = METRIC_COLUMNS;
 
@@ -263,7 +264,7 @@ const HistoryRow = memo(function HistoryRow({ row, index, highlighted, pinned, o
           <ChevronRight className="w-3 h-3" />
         </button>
       </th>
-      <td className={`${td} text-[#00ff9d]/70`}>{formatGenerated(row.generatedAt)}</td>
+      <td className={`${td} text-[#00ff9d]/70`}><Time value={row.generatedAt} /></td>
       {row.present ? (
         <>
           {COLUMNS.map(c => <MetricCell key={c.key} row={row} metric={c.key} />)}
@@ -379,7 +380,7 @@ export function SnapshotDetails({ detail, index, count, onMove, onClose }: Snaps
           </h3>
           <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-[10px] uppercase text-[#00ff9d]/70">
             <dt>Commit</dt><dd className="text-white normal-case break-all">{notRecorded(detail.commit)}</dd>
-            <dt>Generated</dt><dd className="text-white">{detail.generatedAt ? new Date(detail.generatedAt).toLocaleString() : 'not recorded'}</dd>
+            <dt>Generated</dt><dd className="text-white"><Time value={detail.generatedAt} /></dd>
             <dt>Network</dt><dd className="text-white">{notRecorded(detail.network)}</dd>
             <dt>Schema</dt><dd className="text-white">{notRecorded(detail.schemaVersion)}</dd>
           </dl>

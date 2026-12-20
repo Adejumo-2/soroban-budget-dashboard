@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback, useRef } from 'react';
+import { useState, useMemo, useCallback, useContext, useRef } from 'react';
 import { ChevronDown, Zap, Clock, FlaskConical, ScanSearch } from 'lucide-react';
 import type { SnapshotHistory } from '../api';
 import { comparisonRows, functionHistory, functionKey, functionSummaries, detectRegressions, MAX_COMPARED, METRIC_KEYS, snapshotDetail, snapshotNetwork, summarizeNetworks, toChartPoints, toRelativePoints } from '../metrics';
@@ -19,6 +19,10 @@ import TopMovers from '../components/TopMovers';
 import FunctionChanges from '../components/FunctionChanges';
 import ReleaseSummary from '../components/ReleaseSummary';
 import SingleSnapshotGuide from '../components/SingleSnapshotGuide';
+import { Time, TimeControls } from '../components/Time';
+import { TimeSettingsContext } from '../timeContext';
+import { formatTime, loadTimeSettings, saveTimeSettings } from '../time';
+import type { TimeSettings } from '../time';
 import { capRuleApplies, findTrends } from '../trends';
 import { clearRecentSources, forgetRecentSource, loadRecentSources, rememberRecentSource } from '../recentSources';
 import { useHistory } from '../useHistory';
@@ -106,6 +110,9 @@ function HistoryView({ history, fetchInfo, isSample, selection: requestedSelecti
     [history.snapshots, networkGroups.length, activeNetwork]
   );
   const omittedCount = history.snapshots.length - snapshots.length;
+  // An <option> holds text only, so the network list formats its times here, as <Time> would.
+  const timeSettings = useContext(TimeSettingsContext);
+  const now = Date.now();
   // A function the chosen network never measured is dropped from the selection.
   const selection = useMemo(() => {
     const measured = new Set(snapshots.flatMap(s => s.functions.map(f => f.name)));
@@ -240,8 +247,12 @@ function HistoryView({ history, fetchInfo, isSample, selection: requestedSelecti
       {fetchInfo && (
         <p role="status" aria-label="Fetch time" className="text-[10px] text-[#00ff9d]/60 uppercase mb-4 flex items-center gap-2">
           <Clock className="w-3 h-3 shrink-0" />
-          Fetched from GitHub at {fetchInfo.fetchedAt.toLocaleTimeString()}.
-          {fetchInfo.freshUntil > fetchInfo.fetchedAt && ` Refreshing before ${fetchInfo.freshUntil.toLocaleTimeString()} reuses this copy, which GitHub marks as fresh until then.`}
+          <span>
+            Fetched from GitHub at <Time value={fetchInfo.fetchedAt} />.
+            {fetchInfo.freshUntil > fetchInfo.fetchedAt && (
+              <> Refreshing before <Time value={fetchInfo.freshUntil} /> reuses this copy, which GitHub marks as fresh until then.</>
+            )}
+          </span>
         </p>
       )}
 
@@ -296,7 +307,8 @@ function HistoryView({ history, fetchInfo, isSample, selection: requestedSelecti
                     className="glass-input text-[#00ff9d] text-xs block w-full p-2 pr-10 outline-none appearance-none cursor-pointer uppercase font-mono"
                   >
                     {networkGroups.map(g => {
-                      const lastTime = g.lastGeneratedAt ? new Date(g.lastGeneratedAt).toLocaleString() : 'unknown';
+                      const formatted = formatTime(g.lastGeneratedAt, timeSettings, now);
+                      const lastTime = formatted.iso ? formatted.text : 'unknown';
                       const snapWord = g.count === 1 ? 'snapshot' : 'snapshots';
                       return (
                         <option key={g.network} value={g.network} className="bg-[#030303]">
@@ -514,6 +526,17 @@ function Dashboard() {
   const [range, setRange] = useState<IndexRange | null>(null);
   // Kept across functions and sources.
   const [relative, setRelative] = useState(false);
+  // Local time or UTC, readable or sortable: kept in this browser.
+  const [timeSettings, setTimeSettings] = useState<TimeSettings>(() => loadTimeSettings());
+  // Built on the latest choice, so two quick clicks both count.
+  const changeTimeSettings = useCallback((change: Partial<TimeSettings>) => {
+    setTimeSettings(current => {
+      const next = { ...current, ...change };
+      saveTimeSettings(next);
+      return next;
+    });
+  }, []);
+
   const [axisModes, setAxisModes] = useState<AxisModes>(loadAxisModes);
   const changeAxisModes = useCallback((chartIds: string[], mode: AxisMode) => {
     setAxisModes(current => {
@@ -575,9 +598,12 @@ function Dashboard() {
     <div className="min-h-screen p-4 md:p-8 relative z-10 selection:bg-[#00ff9d] selection:text-black">
       <Header onApplySource={applySource} recentSources={recentSources} onRemoveRecent={removeRecent} onClearRecent={clearRecent} />
 
-      <main className="max-w-7xl mx-auto space-y-8 relative z-10 font-mono">
-        {content(state)}
-      </main>
+      <TimeSettingsContext.Provider value={timeSettings}>
+        <main className="max-w-7xl mx-auto space-y-8 relative z-10 font-mono">
+          <TimeControls settings={timeSettings} onChange={changeTimeSettings} />
+          {content(state)}
+        </main>
+      </TimeSettingsContext.Provider>
     </div>
   );
 }
