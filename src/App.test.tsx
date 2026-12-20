@@ -3573,3 +3573,84 @@ describe('metric help', () => {
     expect(screen.getByRole('button', { name: /How to read the numbers/ })).toHaveAttribute('aria-expanded', 'false');
   });
 });
+
+describe('snapshot order and repeated commits', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+  });
+
+  it('shows snapshots in time order when the file is out of order, and says so', async () => {
+    const raw = {
+      snapshots: [
+        { ...snapshot('bbbbbbb', [fn('mint', 1200)]), generated_at: '2026-08-03T12:00:00Z' },
+        { ...snapshot('ccccccc', [fn('mint', 1500)]), generated_at: '2026-08-02T12:00:00Z' },
+        { ...snapshot('aaaaaaa', [fn('mint', 1000)]), generated_at: '2026-08-01T12:00:00Z' },
+      ],
+    };
+    fetchHistory.mockImplementation(async () => api.parseHistory(raw));
+    render(<App />);
+
+    const note = await screen.findByRole('note', { name: 'Snapshot order' });
+    expect(note).toHaveTextContent('The snapshots in this file were not in time order. They are shown oldest to newest by generated_at.');
+
+    const latest = screen.getByRole('heading', { name: 'Latest commit' }).closest('.glass-panel');
+    expect(latest).toHaveTextContent('bbbbbbb');
+    expect(latest).not.toHaveTextContent('ccccccc');
+
+    const functions = screen.getByRole('region', { name: 'Functions' });
+    expect(functions).toHaveTextContent('bbbbbbb');
+    expect(functions).not.toHaveTextContent('ccccccc');
+
+    fireEvent.click(within(functions).getByRole('button', { name: 'Show history of mint' }));
+    const history = screen.getByRole('region', { name: 'History of mint' });
+    const rows = within(history).getAllByRole('row').slice(1);
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toHaveTextContent('bbbbbbb');
+    expect(rows[1]).toHaveTextContent('ccccccc');
+    expect(rows[2]).toHaveTextContent('aaaaaaa');
+  });
+
+  it('keeps the file order when a snapshot has no valid time', async () => {
+    const raw = {
+      snapshots: [
+        { ...snapshot('ccccccc', [fn('mint', 100)]), generated_at: '2026-08-02T12:00:00Z' },
+        { ...snapshot('aaaaaaa', [fn('mint', 200)]), generated_at: '' },
+      ],
+    };
+    fetchHistory.mockImplementation(async () => api.parseHistory(raw));
+    render(<App />);
+
+    await screen.findByText('Resource use');
+    expect(screen.queryByRole('note', { name: 'Snapshot order' })).not.toBeInTheDocument();
+    const latest = screen.getByRole('heading', { name: 'Latest commit' }).closest('.glass-panel');
+    expect(latest).toHaveTextContent('aaaaaaa');
+  });
+
+  it('keeps one measurement per repeated commit, says which one counts and alerts once', async () => {
+    const raw = {
+      snapshots: [
+        { ...snapshot('aaaaaaa', [fn('mint', 1000)]), generated_at: '2026-08-01T12:00:00Z' },
+        { ...snapshot('bbbbbbb', [fn('mint', 1200)]), generated_at: '2026-08-02T12:00:00Z' },
+        { ...snapshot('bbbbbbb', [fn('mint', 1200)]), generated_at: '2026-08-03T12:00:00Z' },
+      ],
+    };
+    fetchHistory.mockImplementation(async () => api.parseHistory(raw));
+    render(<App />);
+
+    const note = await screen.findByRole('note', { name: 'Snapshot order' });
+    expect(note).toHaveTextContent('Commit bbbbbbb appears 2 times. The newest copy counts; 1 earlier copy is left out of the charts, alerts and tables.');
+    expect(note).not.toHaveTextContent('different numbers');
+
+    const regression = screen.getByRole('heading', { name: 'Regression status' }).closest('.glass-panel');
+    expect(regression).toHaveTextContent('1 function: CPU instructions');
+    expect(regression).toHaveTextContent('Largest rise: mint');
+    expect(screen.getByRole('region', { name: 'Trend alerts' })).toBeInTheDocument();
+
+    fireEvent.click(within(screen.getByRole('region', { name: 'Functions' })).getByRole('button', { name: 'Show history of mint' }));
+    const rows = within(screen.getByRole('region', { name: 'History of mint' })).getAllByRole('row').slice(1);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent('bbbbbbb');
+    expect(rows[1]).toHaveTextContent('aaaaaaa');
+  });
+});

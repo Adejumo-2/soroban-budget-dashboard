@@ -42,6 +42,7 @@ import { capRuleApplies, findTrends } from '../trends';
 import { clearRecentSources, forgetRecentSource, loadRecentSources, rememberRecentSource } from '../recentSources';
 import { CHART_GUIDE_URL } from '../docsLinks';
 import { notMeasured } from '../historyFile';
+import { historyOrderInfo } from '../snapshotOrder';
 import { useHistory } from '../useHistory';
 import ChangeControls from '../components/ChangeControls';
 import { formatChange, loadChangeMode, saveChangeMode } from '../changeFormat';
@@ -349,6 +350,7 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
   const sharedAxisMode = shownModes.every(mode => mode === shownModes[0]) ? shownModes[0] : null;
 
   const invented = source ? notMeasured(history) : 'sample';
+  const order = historyOrderInfo(history);
 
   return (
     <NumberSettingsContext.Provider value={numberSettings}>
@@ -381,6 +383,28 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
             )}
           </span>
         </p>
+      )}
+
+      {order && (order.reordered || order.repeated.length > 0) && (
+        <div role="note" aria-label="Snapshot order" className="glass-panel p-4 mb-8 border border-[#ffd400]/40 bg-[#ffd400]/5">
+          <h2 className="text-sm font-bold text-[#ffd400] uppercase tracking-widest mb-1">Snapshot order</h2>
+          {order.reordered && (
+            <p className="text-xs text-[#00ff9d]/80 leading-relaxed">
+              The snapshots in this file were not in time order. They are shown oldest to newest by generated_at.
+            </p>
+          )}
+          {order.repeated.length > 0 && (
+            <ul className="mt-2 space-y-1 text-xs text-[#00ff9d]/80 leading-relaxed">
+              {order.repeated.map(item => (
+                <li key={item.commit}>
+                  Commit {shortCommit(item.commit)} appears {item.dropped.length + 1} times. The {order.allTimes ? 'newest copy' : 'last copy in the file'} counts;{' '}
+                  {item.dropped.length} earlier {item.dropped.length === 1 ? 'copy is' : 'copies are'} left out of the charts, alerts and tables.
+                  {item.different && ' The copies have different numbers.'}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       )}
 
       <DataDetails source={source} history={history} />
