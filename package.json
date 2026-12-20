@@ -22,6 +22,7 @@
     "generate-history": "node scripts/generate-history.ts",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
+    "test:headers": "node scripts/check-headers.mjs",
     "screenshots": "node scripts/screenshots.mjs"
   },
   "dependencies": {
