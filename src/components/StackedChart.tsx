@@ -3,6 +3,7 @@ import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, Responsive
 import type { Snapshot } from '../api';
 import { stackedSeries } from '../metrics';
 import type { MetricKey } from '../metrics';
+import ChartFullscreen from './ChartFullscreen';
 import { pointIndex, SYNC_ID } from '../chartSync';
 
 interface StackedChartProps {
@@ -23,7 +24,8 @@ const COLORS = ['#00ff9d', '#ff0080', '#00b3ff', '#ffd400', '#b266ff', '#ff8a00'
 const TEXTURES = ['', 'M0 8L8 0', 'M0 4H8', 'M4 0V8', 'M0 8L8 0M0 0L8 8', 'M3 3h2v2h-2z', 'M0 0L8 8', 'M0 2H8M0 6H8', 'M2 0V8M6 0V8', 'M0 4H8M4 0V8'];
 
 const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
-const axisTick = { fill: '#00ff9d', fontSize: 10, fontFamily: 'monospace' };
+// Larger labels on the full screen, so they can be read from across a room.
+const axisTick = (large: boolean) => ({ fill: '#00ff9d', fontSize: large ? 14 : 10, fontFamily: 'monospace' });
 
 function StackedChart({ title, unit, metric, snapshots, pinnedIndex, onHover, onPin }: StackedChartProps) {
   const [openOther, setOpenOther] = useState(false);
@@ -36,11 +38,13 @@ function StackedChart({ title, unit, metric, snapshots, pinnedIndex, onHover, on
 
   return (
     <section className="p-6 bg-black/40 border-t border-[#00ff9d]/20" aria-label={`${title} by function`}>
-      <h3 className="text-sm font-bold text-[#00ff9d] uppercase tracking-widest mb-4">
-        {title} by function <span className="text-[#00ff9d]/60 font-normal">({unit})</span>
-      </h3>
-      {reported ? (
-        <div className="h-[300px] w-full">
+      <ChartFullscreen
+        title={`${title} by function`}
+        available={reported}
+        heading={<>{title} by function <span className="text-[#00ff9d]/60 font-normal">({unit})</span></>}
+      >
+      {large => reported ? (
+        <div className={large ? 'flex-1 min-h-[200px] w-full' : 'h-[300px] w-full'}>
           <ResponsiveContainer width="100%" height="100%">
             <BarChart
               data={rows}
@@ -63,16 +67,16 @@ function StackedChart({ title, unit, metric, snapshots, pinnedIndex, onHover, on
                 ))}
               </defs>
               <CartesianGrid strokeDasharray="2 2" stroke="rgba(0,255,157,0.1)" vertical={false} />
-              <XAxis dataKey="commit" stroke="#00ff9d" tick={axisTick} tickMargin={12} axisLine={{ stroke: '#00ff9d', strokeOpacity: 0.3 }} tickLine={false} />
+              <XAxis dataKey="commit" stroke="#00ff9d" tick={axisTick(large)} tickMargin={12} axisLine={{ stroke: '#00ff9d', strokeOpacity: 0.3 }} tickLine={false} />
               <YAxis
                 stroke="#00ff9d"
-                tick={axisTick}
+                tick={axisTick(large)}
                 tickFormatter={(value: number) => compact.format(value)}
                 axisLine={{ stroke: '#00ff9d', strokeOpacity: 0.3 }}
                 tickLine={false}
                 tickMargin={12}
                 allowDecimals={false}
-                label={{ value: unit, angle: -90, position: 'insideLeft', fill: '#00ff9d', fontSize: 10, fontFamily: 'monospace' }}
+                label={{ value: unit, angle: -90, position: 'insideLeft', fill: '#00ff9d', fontSize: large ? 14 : 10, fontFamily: 'monospace' }}
               />
               <Tooltip
                 contentStyle={{ backgroundColor: 'rgba(3, 3, 3, 0.9)', border: '1px solid #00ff9d', borderRadius: '0px', padding: '12px', fontFamily: 'monospace' }}
@@ -88,7 +92,7 @@ function StackedChart({ title, unit, metric, snapshots, pinnedIndex, onHover, on
                 // shortcut: positioned by commit label, as in MetricChart.
                 <ReferenceLine x={rows[pinnedIndex].commit} stroke="#ffffff" strokeWidth={2} ifOverflow="hidden" />
               )}
-              <Legend wrapperStyle={{ paddingTop: '24px', fontFamily: 'monospace', fontSize: '12px' }} iconType="square" itemSorter={item => rank(item.dataKey)} />
+              <Legend wrapperStyle={{ paddingTop: '24px', fontFamily: 'monospace', fontSize: large ? '15px' : '12px' }} iconType="square" itemSorter={item => rank(item.dataKey)} />
               {parts.map((part, i) => (
                 <Bar key={part.key} dataKey={part.key} name={part.label} stackId="total" fill={`url(#${idPrefix}-${i})`} isAnimationActive={false} />
               ))}
@@ -98,6 +102,7 @@ function StackedChart({ title, unit, metric, snapshots, pinnedIndex, onHover, on
       ) : (
         <p className="text-xs text-[#00ff9d]/60 uppercase">Not reported in these snapshots.</p>
       )}
+      </ChartFullscreen>
       {grouped.length > 0 && (
         <p className="text-[10px] text-[#00ff9d]/60 uppercase mt-4 flex flex-wrap items-center gap-3">
           <span>{openOther ? `Shown one by one: ${grouped.join(', ')}.` : `Other: ${grouped.join(', ')}.`}</span>

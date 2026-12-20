@@ -2,6 +2,7 @@ import { memo } from 'react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, ReferenceLine } from 'recharts';
 import { pointIndex, SYNC_ID } from '../chartSync';
 import type { RelativeBase, SeriesRow } from '../metrics';
+import ChartFullscreen from './ChartFullscreen';
 import { computeAxis, DEFAULT_AXIS_MODE, hasExtremeValue, logUseful } from '../axis';
 import type { AxisMode } from '../axis';
 import AxisModeSwitch from './AxisModeSwitch';
@@ -37,6 +38,8 @@ interface MetricChartProps {
 }
 
 const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
+// Larger labels on the full screen, so they can be read from across a room.
+const fontSize = (large: boolean) => (large ? 14 : 10);
 const signed = new Intl.NumberFormat('en', { signDisplay: 'exceptZero', maximumFractionDigits: 1 });
 
 function percent(value: number): string {
@@ -83,40 +86,47 @@ function MetricChart({ title, unit, data, series, bases, fitAxis, pinnedIndex, o
 
   return (
     <section className="p-6 bg-black/40 border-t border-[#00ff9d]/20" aria-label={title}>
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-        <h3 className="text-sm font-bold text-[#00ff9d] uppercase tracking-widest">
-          {title}{' '}
-          <span className="text-[#00ff9d]/60 font-normal">
-            ({relative ? `% change since ${data[0]?.commit ?? 'the first snapshot'}` : unit})
-          </span>
-        </h3>
-        {axis && (
-          <AxisModeSwitch
-            label={`${title} axis`}
-            value={effectiveMode}
-            onChange={next => onModeChange(chartId, next)}
-            logDisabledReason={canLog ? undefined : 'Log needs values that span at least a factor of ten.'}
-          />
-        )}
-      </div>
-      {axis && effectiveMode === 'fit' && axis.domain[0] > 0 && (
-        <p className="text-xs text-[#00ff9d]/80 mb-2">
-          Axis starts at {compact.format(axis.domain[0])} {unit}, not at zero: differences look larger than they are.
-        </p>
-      )}
-      {axis && effectiveMode === 'log' && (
-        <p className="text-xs text-[#00ff9d]/80 mb-2">
-          Log scale: each gridline is ten times the one below.{values.includes(0) && ' Zeros are drawn on the bottom line at 0.'}
-        </p>
-      )}
-      {axis && effectiveMode !== 'log' && canLog && hasExtremeValue(values) && (
-        <p className="text-xs text-[#00ff9d]/80 mb-2">
-          One value is far above the others and flattens them. Choose Log to read the rest; no value is hidden.
-        </p>
-      )}
-      {reported ? (
+      <ChartFullscreen
+        title={title}
+        available={reported}
+        heading={
+          <>
+            {title}{' '}
+            <span className="text-[#00ff9d]/60 font-normal">
+              ({relative ? `% change since ${data[0]?.commit ?? 'the first snapshot'}` : unit})
+            </span>
+          </>
+        }
+      >
+      {large => reported ? (
         <>
-          <div className="h-[300px] w-full">
+          {/* The axis switch is shown once, on the page; the full screen keeps the reader's choice. */}
+          {!large && axis && (
+            <div className="flex justify-end mb-2">
+              <AxisModeSwitch
+                label={`${title} axis`}
+                value={effectiveMode}
+                onChange={next => onModeChange(chartId, next)}
+                logDisabledReason={canLog ? undefined : 'Log needs values that span at least a factor of ten.'}
+              />
+            </div>
+          )}
+          {axis && effectiveMode === 'fit' && axis.domain[0] > 0 && (
+            <p className="text-xs text-[#00ff9d]/80 mb-2">
+              Axis starts at {compact.format(axis.domain[0])} {unit}, not at zero: differences look larger than they are.
+            </p>
+          )}
+          {axis && effectiveMode === 'log' && (
+            <p className="text-xs text-[#00ff9d]/80 mb-2">
+              Log scale: each gridline is ten times the one below.{values.includes(0) && ' Zeros are drawn on the bottom line at 0.'}
+            </p>
+          )}
+          {axis && effectiveMode !== 'log' && canLog && hasExtremeValue(values) && (
+            <p className="text-xs text-[#00ff9d]/80 mb-2">
+              One value is far above the others and flattens them. Choose Log to read the rest; no value is hidden.
+            </p>
+          )}
+          <div className={large ? 'flex-1 min-h-[200px] w-full' : 'h-[300px] w-full'}>
             <ResponsiveContainer width="100%" height="100%">
               <LineChart
                 data={data}
@@ -134,14 +144,14 @@ function MetricChart({ title, unit, data, series, bases, fitAxis, pinnedIndex, o
                 <XAxis
                   dataKey="commit"
                   stroke="#00ff9d"
-                  tick={{ fill: '#00ff9d', fontSize: 10, fontFamily: 'monospace' }}
+                  tick={{ fill: '#00ff9d', fontSize: fontSize(large), fontFamily: 'monospace' }}
                   tickMargin={12}
                   axisLine={{ stroke: '#00ff9d', strokeOpacity: 0.3 }}
                   tickLine={false}
                 />
                 <YAxis
                   stroke="#00ff9d"
-                  tick={{ fill: '#00ff9d', fontSize: 10, fontFamily: 'monospace' }}
+                  tick={{ fill: '#00ff9d', fontSize: fontSize(large), fontFamily: 'monospace' }}
                   tickFormatter={(value: number) => (relative ? percent(value) : compact.format(value))}
                   axisLine={{ stroke: '#00ff9d', strokeOpacity: 0.3 }}
                   tickLine={false}
@@ -151,7 +161,7 @@ function MetricChart({ title, unit, data, series, bases, fitAxis, pinnedIndex, o
                   domain={axis ? axis.domain : ['auto', 'auto']}
                   ticks={axis?.ticks}
                   interval={axis ? 0 : 'preserveEnd'}
-                  label={{ value: axisUnit, angle: -90, position: 'insideLeft', fill: '#00ff9d', fontSize: 10, fontFamily: 'monospace' }}
+                  label={{ value: axisUnit, angle: -90, position: 'insideLeft', fill: '#00ff9d', fontSize: fontSize(large), fontFamily: 'monospace' }}
                 />
                 <Tooltip
                   contentStyle={{
@@ -188,7 +198,7 @@ function MetricChart({ title, unit, data, series, bases, fitAxis, pinnedIndex, o
                 )}
                 {series.length > 1 && (
                   <Legend
-                    wrapperStyle={{ paddingTop: '24px', fontFamily: 'monospace', fontSize: '12px' }}
+                    wrapperStyle={{ paddingTop: '24px', fontFamily: 'monospace', fontSize: large ? '15px' : '12px' }}
                     iconType="plainline"
                   />
                 )}
@@ -209,7 +219,7 @@ function MetricChart({ title, unit, data, series, bases, fitAxis, pinnedIndex, o
             </ResponsiveContainer>
           </div>
           {notes.map(note => (
-            <p key={note} className="text-[10px] text-[#00ff9d]/70 uppercase mt-2">{note}</p>
+            <p key={note} className={`${large ? 'text-xs' : 'text-[10px]'} text-[#00ff9d]/70 uppercase mt-2`}>{note}</p>
           ))}
           <ul className="sr-only" aria-label={`${title} summary`}>
             {series.map(s => <li key={s.key}>{textAlternative(data, s, unit, bases)}</li>)}
@@ -218,6 +228,7 @@ function MetricChart({ title, unit, data, series, bases, fitAxis, pinnedIndex, o
       ) : (
         <p className="text-xs text-[#00ff9d]/60 uppercase">Not reported in these snapshots.</p>
       )}
+      </ChartFullscreen>
     </section>
   );
 }
