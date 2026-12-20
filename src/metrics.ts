@@ -388,6 +388,99 @@ export function heatMapRows(snapshots: Snapshot[], names: string[], key: MetricK
 // How many of a function's measurements the Functions table's trend line shows.
 export const TREND_WINDOW = 20;
 
+// How stable a function's cost is (issue #198). Cost is one metric, CPU instructions by default.
+//
+// Method, kept simple so it is easy to check by hand:
+// - Use only measurements from the same network as the function's latest measured value, so
+//   values from different networks are never mixed.
+// - Take the last STABILITY_WINDOW + 2 measurements with a known value (at most 21 changes).
+// - A change is a step between consecutive measurements whose values differ. Its size is the
+//   absolute percentage change against the previous value, when that value is above 0. A change
+//   from 0 has no percentage but still counts as a change.
+// - "Usual" size is the median of those percentages; the largest is also reported.
+// - The latest change is compared with the up to STABILITY_WINDOW changes before it.
+// - Fewer than MIN_STABILITY_MEASUREMENTS measurements gives enough: false.
+// It says nothing about the cause: the code and the network can both move the value.
+export const STABILITY_WINDOW = 20;
+export const MIN_STABILITY_MEASUREMENTS = 3;
+
+export interface StabilityChange {
+  // Signed percent change against the previous value; null when the previous value is 0.
+  pct: number | null;
+  absPct: number | null;
+  changed: boolean;
+}
+
+export interface FunctionStability {
+  metric: MetricKey;
+  // Measurements with a known value, from the same network as the latest one.
+  measurements: number;
+  // Changes between consecutive measurements; 0 with fewer than 2 measurements.
+  changes: number;
+  // Changes whose value differs from the previous one.
+  changedCount: number;
+  // Median and largest absolute percent change over changes with a percentage; null when none.
+  usualAbsPct: number | null;
+  largestAbsPct: number | null;
+  // The latest change and how it compares with earlier changes; null with fewer than 2 measurements.
+  latest: (StabilityChange & {
+    // Earlier changes with a percentage, and how many are smaller than the latest one.
+    compared: number;
+    smaller: number;
+    // True when the latest change has a percentage and is larger than every earlier measured change.
+    largerThanAll: boolean;
+  }) | null;
+  enough: boolean;
+}
+
+function median(values: number[]): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+export function functionStability(snapshots: Snapshot[], name: string, metric: MetricKey = 'cpu_instructions'): FunctionStability {
+  const points: { network: string; value: number }[] = [];
+  for (const snapshot of snapshots) {
+    const fn = uniqueFunction(snapshot, name);
+    if (!fn) continue;
+    const value = valueOf(fn, metric);
+    if (value === null) continue;
+    points.push({ network: snapshotNetwork(snapshot), value });
+  }
+  const latestNetwork = points.length > 0 ? points[points.length - 1].network : null;
+  const sameNetwork = latestNetwork === null ? [] : points.filter(point => point.network === latestNetwork);
+  const window = sameNetwork.slice(-(STABILITY_WINDOW + 2));
+  const changes: StabilityChange[] = [];
+  for (let i = 1; i < window.length; i++) {
+    const before = window[i - 1].value;
+    const after = window[i].value;
+    const pct = before > 0 ? ((after - before) / before) * 100 : null;
+    changes.push({ pct, absPct: pct === null ? null : Math.abs(pct), changed: after !== before });
+  }
+  const latestChange = changes.length > 0 ? changes[changes.length - 1] : null;
+  const earlierWithPct = changes.slice(0, -1).flatMap(change => (change.absPct === null ? [] : [change.absPct]));
+  const measured = changes.flatMap(change => (change.absPct === null ? [] : [change.absPct]));
+  const latestAbs = latestChange?.absPct ?? null;
+  const smaller = latestAbs === null ? 0 : earlierWithPct.filter(value => value < latestAbs).length;
+  return {
+    metric,
+    measurements: window.length,
+    changes: changes.length,
+    changedCount: changes.filter(change => change.changed).length,
+    usualAbsPct: median(measured),
+    largestAbsPct: measured.length > 0 ? Math.max(...measured) : null,
+    latest: latestChange === null ? null : {
+      ...latestChange,
+      compared: earlierWithPct.length,
+      smaller,
+      largerThanAll: latestAbs !== null && earlierWithPct.length > 0 && smaller === earlierWithPct.length,
+    },
+    enough: window.length >= MIN_STABILITY_MEASUREMENTS,
+  };
+}
+
 export interface FunctionSummary {
   name: string;
   latest: FunctionRow;
@@ -395,6 +488,8 @@ export interface FunctionSummary {
   // The function's last TREND_WINDOW measurements (snapshots that contain it), oldest first. A
   // snapshot that repeats its name has unknown values there, so the trend line shows a gap.
   recent: FunctionRow[];
+  // How stable its CPU instructions are over the last measurements (see functionStability).
+  stability: FunctionStability;
 }
 
 export function functionSummaries(snapshots: Snapshot[], base: ChangeBase = PREVIOUS_BASE): FunctionSummary[] {
@@ -411,7 +506,7 @@ export function functionSummaries(snapshots: Snapshot[], base: ChangeBase = PREV
     const rows = functionHistory(snapshots, name, base).filter(r => r.present || r.repeated);
     const measured = rows.filter(r => r.present);
     const latest = measured.length > 0 ? measured[measured.length - 1] : rows[rows.length - 1];
-    return { name, latest, inLatestSnapshot: latestNames.has(name), recent: rows.slice(-TREND_WINDOW) };
+    return { name, latest, inLatestSnapshot: latestNames.has(name), recent: rows.slice(-TREND_WINDOW), stability: functionStability(snapshots, name) };
   });
 }
 

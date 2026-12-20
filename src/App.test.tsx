@@ -1134,6 +1134,25 @@ describe('Dashboard App UI Component', () => {
       expect(rows[0]).toHaveTextContent('not recorded');
     });
 
+    it('shows how stable each cost is, and says when there are too few measurements', async () => {
+      fetchHistory.mockResolvedValueOnce({
+        snapshots: [snapshot('c000001', [fn('mint', 100)]), snapshot('c000002', [fn('mint', 110)])],
+      });
+      const { unmount } = render(<App />);
+      let table = await screen.findByRole('region', { name: 'Functions' });
+      expect(within(table).getAllByRole('row')[1]).toHaveTextContent('Too few measurements (2 of 3 needed)');
+      unmount();
+
+      fetchHistory.mockResolvedValueOnce({
+        snapshots: [100, 110, 105, 200].map((cpu, i) => snapshot(`c00000${i}`, [fn('mint', cpu)])),
+      });
+      render(<App />);
+      table = await screen.findByRole('region', { name: 'Functions' });
+      const row = within(table).getAllByRole('row')[1];
+      expect(row).toHaveTextContent('Changed in 3 of 3 measurements');
+      expect(row).toHaveTextContent('larger than any of the last 2 changes');
+    });
+
     it('opens a function history from the table and returns to all functions', async () => {
       fetchHistory.mockResolvedValue(history);
       render(<App />);

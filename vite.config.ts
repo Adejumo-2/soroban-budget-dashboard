@@ -4,6 +4,7 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import type { Plugin } from 'vite'
 import { mkdirSync, writeFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 
 // Writes how much code each package adds to the build, for .github/scripts/bundle-size.mjs.
 function bundleParts(): Plugin {
@@ -28,6 +29,15 @@ function bundleParts(): Plugin {
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), tailwindcss(), bundleParts()],
+  build: {
+    rollupOptions: {
+      // The dashboard, and the read-only chart page that may be framed (#196).
+      input: {
+        main: resolve(import.meta.dirname, 'index.html'),
+        embed: resolve(import.meta.dirname, 'embed.html'),
+      },
+    },
+  },
   test: {
     environment: 'jsdom',
     globals: true,
