@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from 'react';
+import { memo, useContext, useEffect, useState } from 'react';
 import { TrendingUp, CheckCircle2 } from 'lucide-react';
 import { CAP_HORIZON_COMMITS, CAP_WARNING_PCT, CAP_WINDOW, CREEP_RISES, CREEP_TOTAL_PCT } from '../trends';
 import type { CapTrend, CreepTrend, Trend } from '../trends';
@@ -6,9 +6,13 @@ import { METRIC_LABELS } from '../metrics';
 import { alertId, alertValue, canStoreMutes, loadMutes, muteStatus, saveMutes } from '../mutedAlerts';
 import type { MuteMode, Mutes } from '../mutedAlerts';
 import CapProjectionChart from './CapProjectionChart';
+import { formatDecimal, METRIC_UNITS, numberFormatter } from '../numbers';
+import { NumberSettingsContext } from '../numberContext';
+import { Num } from './Num';
 
+const oneDecimal = (n: number) => formatDecimal(n);
+// The muted list names the value it was muted at in plain digits (#217).
 const integer = new Intl.NumberFormat('en-US');
-const oneDecimal = (n: number) => String(Math.round(n * 10) / 10);
 
 function CapLine({ trend }: { trend: CapTrend }) {
   const latest = trend.recent[trend.recent.length - 1];
@@ -27,6 +31,8 @@ function CapLine({ trend }: { trend: CapTrend }) {
 }
 
 function CreepLine({ trend }: { trend: CreepTrend }) {
+  const settings = useContext(NumberSettingsContext);
+  const format = numberFormatter(trend.values, METRIC_UNITS[trend.metric], settings);
   return (
     <>
       <p>
@@ -34,7 +40,12 @@ function CreepLine({ trend }: { trend: CreepTrend }) {
         {trend.largestStepPct <= CREEP_TOTAL_PCT && ` (no single step above ${CREEP_TOTAL_PCT}%)`}
       </p>
       <p className="text-[#00ff9d]/50">
-        {trend.values.map((v, i) => `${integer.format(v)} (${trend.commits[i] || 'no commit'})`).join(' → ')}
+        {trend.values.map((v, i) => (
+          <span key={i}>
+            {i > 0 && ' → '}
+            <Num shown={format(v)} /> ({trend.commits[i] || 'no commit'})
+          </span>
+        ))}
       </p>
     </>
   );

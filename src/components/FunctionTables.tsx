@@ -1,15 +1,19 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ChevronLeft, ChevronRight, ListTree, History, X } from 'lucide-react';
 import { groupFunctionSummaries } from '../metrics';
 import type { FunctionGroup, FunctionGroupSeparator, FunctionRow, FunctionSummary, MetricKey, SnapshotDetail } from '../metrics';
 import {
   METRIC_COLUMNS, NOT_IN_LATEST, NOT_IN_SNAPSHOT, REPEATED_NOTE,
-  formatCap, formatChange, formatCommit, formatValue,
+  formatCommit,
   functionsTable, historyTable, toCsv, toMarkdown, toPlainText,
 } from '../tableExport';
 import type { ExportContext, ExportTable } from '../tableExport';
 import CopyActions from './CopyActions';
 import { Time } from './Time';
+import { formatChange, formatDecimal, METRIC_UNITS, numberFormatter } from '../numbers';
+import type { ShownNumber } from '../numbers';
+import { NumberSettingsContext } from '../numberContext';
+import { Num } from './Num';
 
 const COLUMNS = METRIC_COLUMNS;
 
@@ -35,6 +39,28 @@ function TableCopy({ table, context }: { table: () => ExportTable; context: Expo
       ]}
     />
   );
+}
+
+type ColumnFormats = Record<MetricKey, (value: number) => ShownNumber>;
+
+// One formatter per column, over the values the table shows, so that different values in a
+// column never look the same.
+function useColumnFormats(rows: FunctionRow[]): ColumnFormats {
+  const settings = useContext(NumberSettingsContext);
+  return useMemo(
+    () => Object.fromEntries(
+      COLUMNS.map(c => [c.key, numberFormatter(rows.map(r => (r.present ? r.values[c.key] : null)), METRIC_UNITS[c.key], settings)]),
+    ) as ColumnFormats,
+    [rows, settings],
+  );
+}
+
+// What "Of network cap" means, so a share gives a feeling for the size of the numbers.
+const CAP_NOTE = 'Of network cap: the largest share of any per-transaction network limit (CPU, read and write bytes, footprint entries) the function used, with the limits read when it was measured. 100% is the most one transaction may use.';
+
+// The share on the page; exports keep tableExport's formatCap, which does not round.
+function formatCap(pct: number | null): string {
+  return pct === null ? 'not recorded' : `${formatDecimal(pct, 2)}%`;
 }
 
 function functionCount(count: number): string {
@@ -63,13 +89,13 @@ function readStoredGrouping(sourceKey: string): '' | FunctionGroupSeparator {
 const th = 'px-4 py-3 text-left text-[10px] font-bold uppercase tracking-widest text-[#00ff9d]/70 whitespace-nowrap';
 const td = 'px-4 py-3 text-xs whitespace-nowrap';
 
-function MetricCell({ row, metric }: { row: FunctionRow; metric: MetricKey }) {
+function MetricCell({ row, metric, format }: { row: FunctionRow; metric: MetricKey; format: (value: number) => ShownNumber }) {
   const value = row.values[metric];
   const change = formatChange(row.changePct[metric]);
   const up = (row.changePct[metric] ?? 0) > 0;
   return (
-    <td className={`${td} text-right ${value === null ? 'text-[#00ff9d]/40' : 'text-white'}`}>
-      {formatValue(value)}
+    <td className={`${td} text-right tabular-nums ${value === null ? 'text-[#00ff9d]/40' : 'text-white'}`}>
+      {value === null ? 'not reported' : <Num shown={format(value)} />}
       {change && (
         // The sign carries the direction; color only repeats it.
         <span className={`ml-2 ${up ? 'text-[#ff0080]' : 'text-[#00ff9d]/60'}`}>{change}</span>
@@ -89,6 +115,7 @@ function SummaryTable({
   caption: string;
   context: ExportContext;
 }) {
+  const formats = useColumnFormats(useMemo(() => summaries.map(s => s.latest), [summaries]));
   return (
     <>
     <div className="px-4 pt-2 pb-1">
@@ -125,8 +152,8 @@ function SummaryTable({
               </td>
               {latest.present ? (
                 <>
-                  {COLUMNS.map(c => <MetricCell key={c.key} row={latest} metric={c.key} />)}
-                  <td className={`${td} text-right text-[#00ff9d]/70`}>{formatCap(latest.pctOfNetworkCap)}</td>
+                  {COLUMNS.map(c => <MetricCell key={c.key} row={latest} metric={c.key} format={formats[c.key]} />)}
+                  <td className={`${td} text-right tabular-nums text-[#00ff9d]/70`}>{formatCap(latest.pctOfNetworkCap)}</td>
                 </>
               ) : (
                 <td className={`${td} text-[#ff0080] uppercase`} colSpan={COLUMNS.length + 1}>{REPEATED_NOTE}</td>
@@ -183,6 +210,7 @@ function FunctionsTableView({ summaries, onSelect, sourceKey, context }: Functio
           <p className="text-[10px] text-[#00ff9d]/50 uppercase">
             Latest measurement of each function, with the change since its previous one. Select a function for its full history.
           </p>
+          <p className="text-[10px] text-[#00ff9d]/50 mt-1 max-w-3xl">{CAP_NOTE}</p>
         </div>
         <div className="shrink-0">
           <label htmlFor="function-grouping" className="block text-xs text-[#00ff9d] font-bold uppercase tracking-widest mb-1">
@@ -243,11 +271,12 @@ interface HistoryRowProps {
   index: number;
   highlighted: boolean;
   pinned: boolean;
+  formats: ColumnFormats;
   onOpen: (index: number) => void;
 }
 
 // Memoized, so moving the highlight re-renders only the row it leaves and the row it reaches.
-const HistoryRow = memo(function HistoryRow({ row, index, highlighted, pinned, onOpen }: HistoryRowProps) {
+const HistoryRow = memo(function HistoryRow({ row, index, highlighted, pinned, formats, onOpen }: HistoryRowProps) {
   return (
     <tr
       aria-current={pinned ? 'true' : undefined}
@@ -267,8 +296,8 @@ const HistoryRow = memo(function HistoryRow({ row, index, highlighted, pinned, o
       <td className={`${td} text-[#00ff9d]/70`}><Time value={row.generatedAt} /></td>
       {row.present ? (
         <>
-          {COLUMNS.map(c => <MetricCell key={c.key} row={row} metric={c.key} />)}
-          <td className={`${td} text-right text-[#00ff9d]/70`}>{formatCap(row.pctOfNetworkCap)}</td>
+          {COLUMNS.map(c => <MetricCell key={c.key} row={row} metric={c.key} format={formats[c.key]} />)}
+          <td className={`${td} text-right tabular-nums text-[#00ff9d]/70`}>{formatCap(row.pctOfNetworkCap)}</td>
         </>
       ) : (
         <td className={`${td} text-[#ff0080] uppercase`} colSpan={COLUMNS.length + 1}>
@@ -293,6 +322,7 @@ interface FunctionHistoryTableProps {
 // Every snapshot's measurement of one function, newest first, so a jump can be traced to its commit.
 function FunctionHistoryTableView({ name, rows, onBack, context, highlightedIndex, pinnedIndex, onOpen }: FunctionHistoryTableProps) {
   const newestFirst = [...rows].reverse();
+  const formats = useColumnFormats(rows);
   return (
     <section className="p-6 bg-black/40 border-t border-[#00ff9d]/20" aria-label={`History of ${name}`}>
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
@@ -303,6 +333,7 @@ function FunctionHistoryTableView({ name, rows, onBack, context, highlightedInde
           <p className="text-[10px] text-[#00ff9d]/50 uppercase">
             Newest first. Changes are against the previous snapshot that contained this function.
           </p>
+          <p className="text-[10px] text-[#00ff9d]/50 mt-1 max-w-3xl">{CAP_NOTE}</p>
         </div>
         <button type="button" onClick={onBack} className="glass-button px-4 py-2 flex items-center gap-2 text-xs whitespace-nowrap">
           <ArrowLeft className="w-4 h-4" /> All functions
@@ -332,6 +363,7 @@ function FunctionHistoryTableView({ name, rows, onBack, context, highlightedInde
                   index={index}
                   highlighted={index === highlightedIndex}
                   pinned={index === pinnedIndex}
+                  formats={formats}
                   onOpen={onOpen}
                 />
               );
@@ -360,6 +392,7 @@ interface SnapshotDetailsProps {
 export function SnapshotDetails({ detail, index, count, onMove, onClose }: SnapshotDetailsProps) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
+  const formats = useColumnFormats(useMemo(() => detail.functions.map(f => f.row), [detail]));
   const title = `Snapshot ${notRecorded(detail.commit.substring(0, 7))}`;
   return (
     <section
@@ -415,8 +448,8 @@ export function SnapshotDetails({ detail, index, count, onMove, onClose }: Snaps
                   <th className={`${td} text-left text-[#00ff9d] font-bold`} scope="row">{name}</th>
                   {row.present ? (
                     <>
-                      {COLUMNS.map(c => <MetricCell key={c.key} row={row} metric={c.key} />)}
-                      <td className={`${td} text-right text-[#00ff9d]/70`}>{formatCap(row.pctOfNetworkCap)}</td>
+                      {COLUMNS.map(c => <MetricCell key={c.key} row={row} metric={c.key} format={formats[c.key]} />)}
+                      <td className={`${td} text-right tabular-nums text-[#00ff9d]/70`}>{formatCap(row.pctOfNetworkCap)}</td>
                     </>
                   ) : (
                     <td className={`${td} text-[#ff0080] uppercase`} colSpan={COLUMNS.length + 1}>{REPEATED_NOTE}</td>

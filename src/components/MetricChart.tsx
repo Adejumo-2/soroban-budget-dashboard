@@ -1,7 +1,10 @@
-import { memo } from 'react';
+import { memo, useContext } from 'react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, ReferenceLine } from 'recharts';
 import { pointIndex, SYNC_ID } from '../chartSync';
 import type { RelativeBase, SeriesRow } from '../metrics';
+import { exactNumber, formatChange, shortNumber } from '../numbers';
+import type { NumberSettings, Unit } from '../numbers';
+import { NumberSettingsContext } from '../numberContext';
 import ChartFullscreen from './ChartFullscreen';
 import { computeAxis, DEFAULT_AXIS_MODE, hasExtremeValue, logUseful } from '../axis';
 import type { AxisMode } from '../axis';
@@ -37,17 +40,15 @@ interface MetricChartProps {
   onModeChange: (chartId: string, mode: AxisMode) => void;
 }
 
-const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
 // Larger labels on the full screen, so they can be read from across a room.
 const fontSize = (large: boolean) => (large ? 14 : 10);
-const signed = new Intl.NumberFormat('en', { signDisplay: 'exceptZero', maximumFractionDigits: 1 });
 
 function percent(value: number): string {
-  return `${signed.format(value)}%`;
+  return formatChange(value) ?? '';
 }
 
 // A short description of each series for screen readers, since the chart itself is an image.
-function textAlternative(data: SeriesRow[], s: MetricSeries, unit: string, bases?: Record<string, RelativeBase>): string {
+function textAlternative(data: SeriesRow[], s: MetricSeries, unit: Unit, settings: NumberSettings, bases?: Record<string, RelativeBase>): string {
   const known = data.filter(point => typeof point[s.key] === 'number');
   const base = bases?.[s.key];
   if (base?.status === 'zero') return `${s.name}: every known value is 0, so no percent change can be shown.`;
@@ -57,10 +58,13 @@ function textAlternative(data: SeriesRow[], s: MetricSeries, unit: string, bases
   if (base?.status === 'ok') {
     return `${s.name}: ${percent(last[s.key] as number)} at ${last.commit} since ${base.commit}.`;
   }
-  return `${s.name}: ${(first[s.key] as number).toLocaleString()} ${unit} at ${first.commit}, ${(last[s.key] as number).toLocaleString()} ${unit} at ${last.commit}.`;
+  return `${s.name}: ${exactNumber(first[s.key] as number, unit, settings.locale)} at ${first.commit}, ${exactNumber(last[s.key] as number, unit, settings.locale)} at ${last.commit}.`;
 }
 
 function MetricChart({ title, unit, data, series, bases, fitAxis, pinnedIndex, onHover, onPin, mode, chartId, onModeChange }: MetricChartProps) {
+  const settings = useContext(NumberSettingsContext);
+  // The chart's units are the metrics' own: instructions, bytes or entries.
+  const numberUnit = unit as Unit;
   const relative = bases !== undefined;
   const reported = relative
     ? series.some(s => bases[s.key]?.status !== 'unreported')
@@ -113,7 +117,7 @@ function MetricChart({ title, unit, data, series, bases, fitAxis, pinnedIndex, o
           )}
           {axis && effectiveMode === 'fit' && axis.domain[0] > 0 && (
             <p className="text-xs text-[#00ff9d]/80 mb-2">
-              Axis starts at {compact.format(axis.domain[0])} {unit}, not at zero: differences look larger than they are.
+              Axis starts at {exactNumber(axis.domain[0], numberUnit, settings.locale)}, not at zero: differences look larger than they are.
             </p>
           )}
           {axis && effectiveMode === 'log' && (
@@ -152,7 +156,7 @@ function MetricChart({ title, unit, data, series, bases, fitAxis, pinnedIndex, o
                 <YAxis
                   stroke="#00ff9d"
                   tick={{ fill: '#00ff9d', fontSize: fontSize(large), fontFamily: 'monospace' }}
-                  tickFormatter={(value: number) => (relative ? percent(value) : compact.format(value))}
+                  tickFormatter={(value: number) => (relative ? percent(value) : shortNumber(value, numberUnit, settings))}
                   axisLine={{ stroke: '#00ff9d', strokeOpacity: 0.3 }}
                   tickLine={false}
                   tickMargin={12}
@@ -175,7 +179,7 @@ function MetricChart({ title, unit, data, series, bases, fitAxis, pinnedIndex, o
                   labelStyle={{ color: '#00ff9d', marginBottom: '8px', fontWeight: 'bold', fontSize: '12px' }}
                   formatter={(value) => {
                     const n = Number(value);
-                    if (!relative) return `${n.toLocaleString()} ${unit}`;
+                    if (!relative) return exactNumber(n, numberUnit, settings.locale);
                     return n === 0 ? '0% (no change)' : percent(n);
                   }}
                   cursor={{ stroke: 'rgba(0,255,157,0.5)', strokeWidth: 1, strokeDasharray: '4 4' }}
@@ -222,7 +226,7 @@ function MetricChart({ title, unit, data, series, bases, fitAxis, pinnedIndex, o
             <p key={note} className={`${large ? 'text-xs' : 'text-[10px]'} text-[#00ff9d]/70 uppercase mt-2`}>{note}</p>
           ))}
           <ul className="sr-only" aria-label={`${title} summary`}>
-            {series.map(s => <li key={s.key}>{textAlternative(data, s, unit, bases)}</li>)}
+            {series.map(s => <li key={s.key}>{textAlternative(data, s, numberUnit, settings, bases)}</li>)}
           </ul>
         </>
       ) : (

@@ -19,6 +19,11 @@ import TopMovers from '../components/TopMovers';
 import FunctionChanges from '../components/FunctionChanges';
 import ReleaseSummary from '../components/ReleaseSummary';
 import SingleSnapshotGuide from '../components/SingleSnapshotGuide';
+import { NumberControls } from '../components/Num';
+import { NumberSettingsContext } from '../numberContext';
+import { loadNumberSettings, saveNumberSettings } from '../numbers';
+import type { NumberSettings } from '../numbers';
+import { copyExactNumbers } from '../copyNumbers';
 import { Time, TimeControls } from '../components/Time';
 import { TimeSettingsContext } from '../timeContext';
 import { formatTime, loadTimeSettings, saveTimeSettings } from '../time';
@@ -221,6 +226,16 @@ function HistoryView({ history, fetchInfo, isSample, selection: requestedSelecti
   const toggleCompared = (name: string) =>
     onSelectionChange(selection.includes(name) ? selection.filter(n => n !== name) : [...selection, name].slice(0, MAX_COMPARED));
   const tableResetKey = useMemo(() => ({ history, selection }), [history, selection]);
+  // Compact or exact numbers, bytes or KiB: kept in this browser.
+  const [numberSettings, setNumberSettings] = useState<NumberSettings>(() => loadNumberSettings());
+  const changeNumberSettings = useCallback((change: Partial<NumberSettings>) => {
+    setNumberSettings(current => {
+      const next = { ...current, ...change };
+      saveNumberSettings(next);
+      return next;
+    });
+  }, []);
+
   // Stable, so the memoized charts do not re-render for unrelated state (D15).
   const changeAxisMode = useCallback((chartId: string, mode: AxisMode) => onAxisModesChange([chartId], mode), [onAxisModesChange]);
   // A range of the history fits its values unless the reader chose otherwise.
@@ -229,7 +244,8 @@ function HistoryView({ history, fetchInfo, isSample, selection: requestedSelecti
   const sharedAxisMode = shownModes.every(mode => mode === shownModes[0]) ? shownModes[0] : null;
 
   return (
-    <div className="animate-in fade-in slide-in-from-bottom-4 duration-700 ease-out fill-mode-both">
+    <NumberSettingsContext.Provider value={numberSettings}>
+    <div className="animate-in fade-in slide-in-from-bottom-4 duration-700 ease-out fill-mode-both" onCopy={copyExactNumbers}>
       {isSample && (
         <div role="note" aria-label="Sample data" className="glass-panel p-6 mb-8 border border-[#ff0080] bg-[#ff0080]/5 flex items-start gap-4">
           <FlaskConical className="w-6 h-6 text-[#ff0080] shrink-0" />
@@ -255,6 +271,8 @@ function HistoryView({ history, fetchInfo, isSample, selection: requestedSelecti
           </span>
         </p>
       )}
+
+      <NumberControls settings={numberSettings} onChange={changeNumberSettings} />
 
       <TelemetryGuide />
 
@@ -515,6 +533,7 @@ function HistoryView({ history, fetchInfo, isSample, selection: requestedSelecti
         </ErrorBoundary>
       </div>
     </div>
+    </NumberSettingsContext.Provider>
   );
 }
 
