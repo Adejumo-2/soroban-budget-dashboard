@@ -683,7 +683,7 @@ function FunctionHistoryTableView({ name, rows, onBack, context, repo, highlight
   const memoryFormat = useMemoryFormat(rows);
   const small = useSmallScreen();
   return (
-    <section className="p-6 bg-black/40 border-t border-[#00ff9d]/20" aria-label={`History of ${name}`}>
+    <section id={`function-history-${name}`} className="p-6 bg-black/40 border-t border-[#00ff9d]/20" aria-label={`History of ${name}`}>
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
         <div>
           <h3 className="text-sm font-bold text-[#00ff9d] uppercase tracking-widest mb-1 flex items-center gap-2">

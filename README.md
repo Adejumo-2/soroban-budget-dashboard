@@ -108,11 +108,15 @@ Each feature in a paragraph; the exact rules are in the [dashboard docs](https:/
 
 **Recent sources.** The last 5 sources that loaded are kept in this browser's `localStorage` and offered when the URL box has focus. Addresses with a user name, password or token-like query are never stored. Sources can be removed one by one or all at once.
 
-**Status cards.** The latest commit, the number of tracked functions, and a regression state that checks all five metrics between the last two snapshots for a rise of more than 10%, or any rise from 0 (core's default rule), and says how many functions and which metrics rose. With one snapshot it says it needs two.
+**Status cards.** The latest commit, the number of tracked functions, and a regression state that checks all five metrics between the last two snapshots for a rise of more than the regression limit (10% by default, core's default rule), or any rise from 0, and says how many functions and which metrics rose. With one snapshot it says it needs two.
 
 **Networks.** When a history holds snapshots from more than one network, a selector picks one (the newest snapshot's network at first), says how many snapshots it hides, and every card, alert, chart and table follows it. A snapshot with no recorded network is not a network of its own: it is shown when the history has one network and hidden when it has more.
 
-**Trend alerts.** Slow growth that the single-commit card misses, for functions in the latest snapshot: a function projected to reach 80% of a network cap within 10 commits, and a metric that rose in each of the last 3 measurements by 10% or more in total. Each alert shows its numbers and opens the function's history. The panel and the charts link to the guide to [reading the charts](https://budgetgate.github.io/docs/dashboard/reading-charts).
+**Trend alerts.** Slow growth that the single-commit card misses, for functions in the latest snapshot: a function projected to reach the cap alert level (80% by default) within 10 commits, and a metric that rose in each of the last 3 measurements by the creep limit (10% or more by default) in total. Each alert shows its numbers and opens the function's history. The panel and the charts link to the guide to [reading the charts](https://budgetgate.github.io/docs/dashboard/reading-charts).
+
+**Alert limits.** A small panel lets the reader set the regression limit, the cap alert level and the creep limit. Values stay in this browser and the defaults can be restored. Invalid values are refused with a message. When a value differs from its default, the page says so, and every text that states a limit uses the current value.
+
+**Cost jumps.** Every past rise above the regression limit, not only the last two snapshots: commit, date, function, metric, old and new value, with a switch to sort by size. Choosing an entry opens that function's history at the jump's commit. A jump later returned to its old value or below is marked as undone. Long histories show the first 20 with a button to show all.
 
 **Download.** Above the charts, **Whole history** saves the loaded history as a `history.json` this page can load again, and **Only what is shown** saves the chosen functions and range. A part, and sample data, say so in the file's `dashboard_note`. The file name has the project and the day of the download.
 
@@ -154,7 +158,7 @@ Only `embed.html` may be framed. The main page keeps `frame-ancestors 'none'` an
 - **Public repositories only.** The dashboard has no token, so it cannot read private repositories, and `github://` sources share GitHub's limit of 60 unauthenticated requests per hour per IP address.
 - **Needs a history file.** Charts over time need a history written by the Action's `history-branch` input (since `v0.2.0`), or by core and a script as shown above. Both keep the last 200 snapshots.
 - **Caching.** A `github://` history is reused for as long as GitHub says it is fresh (60 s on the Contents API); the page says when it was fetched. An `https://` source is left to the browser's cache: raw.githubusercontent.com may show the same copy for up to 5 minutes. The refresh button reloads even when the URL is unchanged. The page stays visible meanwhile; if the refresh fails, the old data stays with the reason and the time it was loaded.
-- **Fixed thresholds.** The 10% regression check, and the alerts' 80% and 10%, match core's defaults; the dashboard does not read your own flags.
+- **Thresholds.** The regression limit (10%), cap alert level (80%) and creep limit (10%) default to core's flag defaults. You can change them in this browser under **Alert limits**; the dashboard does not read your own core flags, and the cap window (5 measurements) and horizon (10 commits) stay fixed.
 - **Cap alerts** need 5 measurements with a cap figure (snapshots made before core read network caps have none), and cannot say which metric is closing in on its cap.
 
 ## Development
@@ -189,7 +193,7 @@ npx --yes ajv-cli@5 validate --spec=draft2020 -s history.schema.json -d history.
 
 The app also loads a single snapshot or a JSON array of snapshots; the schema describes the `{"snapshots": [...]}` wrapper.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the rules for changes and pull requests.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the rules for changes and pull requests, and the [contributor guide](docs/contributor-guide.md) for a walkthrough from a snapshot field to a tested chart.
 
 ## Deployment
 
@@ -207,6 +211,8 @@ docker run --rm -p 8080:8080 \
 ```
 
 Open http://localhost:8080 and enter `/histories/history.json` (any file in the mounted folder) as the data source; `/histories/` lists the files. The mount is optional: `https://` and `github://` sources work as on the live site. History files are revalidated on every load, so a changed file shows on refresh. CI builds the image and checks the page, a mounted history and the headers (`docker/smoke-test.mjs`).
+
+To host your own copy with nginx or a static host (Netlify or Cloudflare Pages), serve private histories from the same site, change the allowed data hosts or update your copy, see [docs/self-hosting.md](docs/self-hosting.md).
 
 ## Community
 

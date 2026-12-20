@@ -1,7 +1,7 @@
 import { Activity, AlertTriangle, CheckCircle2, Database, Info, Server } from 'lucide-react';
 import type { Snapshot } from '../api';
 import { Time } from './Time';
-import { METRIC_LABELS } from '../metrics';
+import { METRIC_LABELS, REGRESSION_LIMIT_PCT } from '../metrics';
 import type { RegressionOffender, RegressionSummary } from '../metrics';
 import { copiedNumber, formatChange, METRIC_UNITS } from '../numbers';
 
@@ -30,9 +30,11 @@ interface StatusCardsProps {
   functionCount: number;
   // The largest rise, in the tables' wording; shown with a regression.
   regressionDetail?: string;
+  // The regression limit in use; defaults to REGRESSION_LIMIT_PCT.
+  regressionLimitPct?: number;
 }
 
-function StatusCards({ latestSnapshot, regression, offenders, onSelect, functionCount, regressionDetail }: StatusCardsProps) {
+function StatusCards({ latestSnapshot, regression, offenders, onSelect, functionCount, regressionDetail, regressionLimitPct = REGRESSION_LIMIT_PCT }: StatusCardsProps) {
   // With a single snapshot there is nothing to compare, so no regression state either.
   const hasComparison = regression.comparable;
   const regressionStatus = !hasComparison ? 'Not enough snapshots' : regression.hasRegression ? 'Regression Detected' : 'Clear';
@@ -71,7 +73,7 @@ function StatusCards({ latestSnapshot, regression, offenders, onSelect, function
               <p className="text-xs text-[#ff0080] mt-1">{affectedLabel}</p>
             )}
             <p className={`text-[10px] uppercase mt-1 ${tone('text-[#00ff9d]/50', 'text-[#00ff9d]/50', 'text-[#ff0080]/60')}`}>
-              {hasComparison ? 'Flags a rise of more than 10% in any of the five metrics, or any rise from 0, since the previous snapshot.' : 'Needs two snapshots to compare.'}
+              {hasComparison ? `Flags a rise of more than ${regressionLimitPct}% in any of the five metrics, or any rise from 0, since the previous snapshot.` : 'Needs two snapshots to compare.'}
             </p>
             {hasComparison && regression.hasRegression && regressionDetail && <p className="text-[10px] text-[#ff0080] uppercase mt-1 normal-case">{regressionDetail}</p>}
           </div>

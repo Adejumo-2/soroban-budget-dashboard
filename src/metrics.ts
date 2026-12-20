@@ -225,13 +225,13 @@ export function riseKey(series: string): string {
 // other row gets null there. An unknown value is neither compared nor used as the previous value,
 // and a rise from 0 has no percentage, so it is not marked (detectRegressions still counts it). Call it on absolute values: after
 // toRelativePoints the rows hold changes since the base, not since the previous point.
-export function withRegressionMarks(rows: SeriesRow[], keys: readonly string[]): SeriesRow[] {
+export function withRegressionMarks(rows: SeriesRow[], keys: readonly string[], limitPct: number = REGRESSION_LIMIT_PCT): SeriesRow[] {
   const marked = rows.map(row => ({ ...row }));
   for (const key of keys) {
     let before: number | null = null;
     for (const row of marked) {
       const value = row[key];
-      const rise = typeof value === 'number' && before !== null && before > 0 && ((value - before) / before) * 100 > REGRESSION_MAX_DELTA_PCT
+      const rise = typeof value === 'number' && before !== null && before > 0 && ((value - before) / before) * 100 > limitPct
         ? ((value - before) / before) * 100
         : null;
       row[riseKey(key)] = rise;
@@ -249,18 +249,18 @@ export interface RegressionSummary {
   comparable: boolean;
 }
 
-function isMetricRegression(before: number | null, now: number | null): boolean {
+function isMetricRegression(before: number | null, now: number | null, limitPct: number = REGRESSION_LIMIT_PCT): boolean {
   if (before === null || now === null) return false;
   if (before > 0) {
-    return ((now - before) / before) * 100 > REGRESSION_MAX_DELTA_PCT;
+    return ((now - before) / before) * 100 > limitPct;
   }
   return before === 0 && now > 0;
 }
 
-// Checks all five metrics between the last two snapshots using core's default rule:
-// a rise above 10%, or any rise from 0. Missing, repeated, or null values are unknown
-// and never count as a pass or a regression.
-export function detectRegressions(snapshots: Snapshot[]): RegressionSummary {
+// Checks all five metrics between the last two snapshots using core's default rule (or the
+// reader's limit): a rise above the limit, or any rise from 0. Missing, repeated, or null values
+// are unknown and never count as a pass or a regression.
+export function detectRegressions(snapshots: Snapshot[], limitPct: number = REGRESSION_LIMIT_PCT): RegressionSummary {
   if (snapshots.length < 2) {
     return { hasRegression: false, affectedFunctions: 0, affectedMetrics: [], comparable: false };
   }
@@ -275,7 +275,7 @@ export function detectRegressions(snapshots: Snapshot[]): RegressionSummary {
 
     let fnRegressed = false;
     for (const key of METRIC_KEYS) {
-      if (isMetricRegression(valueOf(beforeFn, key), valueOf(nowFn, key))) {
+      if (isMetricRegression(valueOf(beforeFn, key), valueOf(nowFn, key), limitPct)) {
         fnRegressed = true;
         affectedMetricSet.add(key);
       }
@@ -308,7 +308,7 @@ export interface RegressionOffender {
 // The functions behind a regression detected between the last two snapshots, using the same
 // rule as detectRegressions: each regressed metric, with its before and after values, largest
 // percent change first. A function missing from or repeated in either snapshot is not listed.
-export function regressionOffenders(snapshots: Snapshot[]): RegressionOffender[] {
+export function regressionOffenders(snapshots: Snapshot[], limitPct: number = REGRESSION_LIMIT_PCT): RegressionOffender[] {
   if (snapshots.length < 2) return [];
   const [previous, latest] = snapshots.slice(-2);
   const offenders: RegressionOffender[] = [];
@@ -321,7 +321,7 @@ export function regressionOffenders(snapshots: Snapshot[]): RegressionOffender[]
       const beforeValue = valueOf(before, key);
       const afterValue = valueOf(now, key);
       if (beforeValue === null || afterValue === null) continue;
-      if (!isMetricRegression(beforeValue, afterValue)) continue;
+      if (!isMetricRegression(beforeValue, afterValue, limitPct)) continue;
       metrics.push({
         key,
         before: beforeValue,
@@ -388,7 +388,7 @@ export interface LargestRegression {
   pct: number | null;
 }
 
-export function largestRegression(snapshots: Snapshot[]): LargestRegression | null {
+export function largestRegression(snapshots: Snapshot[], limitPct: number = REGRESSION_LIMIT_PCT): LargestRegression | null {
   if (snapshots.length < 2) return null;
   const [previous, latest] = snapshots.slice(-2);
   let worst: LargestRegression | null = null;
@@ -399,12 +399,97 @@ export function largestRegression(snapshots: Snapshot[]): LargestRegression | nu
     for (const metric of METRIC_KEYS) {
       const before = valueOf(beforeFn, metric);
       const after = valueOf(nowFn, metric);
-      if (before === null || after === null || !isMetricRegression(before, after)) continue;
+      if (before === null || after === null || !isMetricRegression(before, after, limitPct)) continue;
       const pct = before === 0 ? null : ((after - before) / before) * 100;
       if (!worst || (pct ?? Infinity) > (worst.pct ?? Infinity)) worst = { name, metric, before, after, pct };
     }
   }
   return worst;
+}
+
+// Every past rise above the regression limit, for the cost jump list (#118).
+export interface MetricJump {
+  commit: string;
+  generatedAt: string;
+  functionName: string;
+  metric: MetricKey;
+  before: number;
+  after: number;
+  // Percent rise; null for a rise from 0.
+  pct: number | null;
+  // True when a later measurement returned to the old value or below.
+  undone: boolean;
+  // The first later measurement that undid the jump, if any.
+  undoneCommit: string | null;
+  undoneValue: number | null;
+}
+
+// Looks through the whole history with functionHistory, so a jump across a gap is found and a
+// jump that was later undone is marked. Unknown values are neither compared nor used as a base.
+export function metricJumps(snapshots: Snapshot[], limitPct: number = REGRESSION_LIMIT_PCT): MetricJump[] {
+  const names: string[] = [];
+  for (const snapshot of snapshots) {
+    for (const fn of snapshot.functions) {
+      if (!names.includes(fn.name)) names.push(fn.name);
+    }
+  }
+  const jumps: MetricJump[] = [];
+  for (const name of names) {
+    const measured = functionHistory(snapshots, name).filter(row => row.present);
+    measured.forEach((row, i) => {
+      for (const metric of METRIC_KEYS) {
+        const before = row.base[metric];
+        const after = row.values[metric];
+        if (before === null || after === null) continue;
+        const pct = before === 0 ? null : ((after - before) / before) * 100;
+        const rose = before === 0 ? after > 0 : (pct as number) > limitPct;
+        if (!rose) continue;
+        let undone: FunctionRow | undefined;
+        for (const later of measured.slice(i + 1)) {
+          const value = later.values[metric];
+          if (value !== null && value <= before) {
+            undone = later;
+            break;
+          }
+        }
+        jumps.push({
+          commit: row.commit,
+          generatedAt: row.generatedAt,
+          functionName: name,
+          metric,
+          before,
+          after,
+          pct,
+          undone: undone !== undefined,
+          undoneCommit: undone ? undone.commit : null,
+          undoneValue: undone ? undone.values[metric] : null,
+        });
+      }
+    });
+  }
+  return jumps;
+}
+
+export type JumpSort = 'date' | 'size';
+
+// Copies the jumps in the chosen order: newest first by date, or largest percentage first
+// (a rise from 0 counts as the largest), newest first to break ties.
+export function sortJumps(jumps: readonly MetricJump[], by: JumpSort): MetricJump[] {
+  const time = (jump: MetricJump) => {
+    const parsed = Date.parse(jump.generatedAt);
+    return Number.isNaN(parsed) ? 0 : parsed;
+  };
+  return [...jumps].sort((a, b) => {
+    if (by === 'size') {
+      const ap = a.pct ?? Infinity;
+      const bp = b.pct ?? Infinity;
+      if (ap !== bp) return bp - ap;
+    }
+    return time(b) - time(a)
+      || a.functionName.localeCompare(b.functionName)
+      || a.metric.localeCompare(b.metric)
+      || a.commit.localeCompare(b.commit);
+  });
 }
 
 // One row per function in the history: its latest measurement, and whether the latest

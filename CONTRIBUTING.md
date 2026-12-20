@@ -20,6 +20,8 @@
 
 CI runs lint, the tests with coverage, the build and the size check, in that order, on every pull request to `main`. A separate Lighthouse workflow runs the built page three times and checks the middle score of performance, accessibility and best practices against `.github/lighthouse-budget.json`; the reports are uploaded as the `lighthouse-report` artifact and the scores are in its job summary. Vercel builds a preview of each pull request.
 
+New to the code? The [contributor guide](docs/contributor-guide.md) follows one value from a snapshot field to a tested chart, explains the rules on unknown values, rendering, colours and the security policy, and shows how to make a test history with special cases.
+
 ## Test histories
 
 `npm run generate-history` writes a history with invented numbers, for trying a change with long or untidy data:
@@ -44,7 +46,7 @@ The same options and seed always give the same file. Files go to `generated/`, w
 - **Strict TypeScript.** Strict mode is TypeScript 6's default (the tsconfig doesn't set it, so don't turn it off). No `any` without a comment saying why.
 - **Tests** mock `fetchSnapshotHistory` with typed snapshot data. Check what the page shows, not implementation details.
 - **Charts** must be readable without colour alone and show units.
-- **Docs** for users live in [BudgetGate/docs](https://github.com/BudgetGate/docs), not in this repo.
+- **Docs** for users live in [BudgetGate/docs](https://github.com/BudgetGate/docs), not in this repo. Code guides, such as the [contributor guide](docs/contributor-guide.md) and [self-hosting guide](docs/self-hosting.md), live here.
 - **Dependencies:** check that the existing stack can't do the job before adding one, and say why in the PR.
 
 ## Download size
