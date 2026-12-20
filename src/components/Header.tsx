@@ -1,4 +1,4 @@
-import { Activity, BookOpen } from 'lucide-react';
+import { Activity, BookOpen, Keyboard } from 'lucide-react';
 import SourceForm from './SourceForm';
 
 interface HeaderProps {
@@ -6,10 +6,11 @@ interface HeaderProps {
   recentSources: string[];
   onRemoveRecent: (url: string) => void;
   onClearRecent: () => void;
+  onShowShortcuts: () => void;
   refreshing: boolean;
 }
 
-function Header({ onApplySource, recentSources, onRemoveRecent, onClearRecent, refreshing }: HeaderProps) {
+function Header({ onApplySource, recentSources, onRemoveRecent, onClearRecent, onShowShortcuts, refreshing }: HeaderProps) {
   return (
     <header className="mb-10 flex flex-col md:flex-row items-start md:items-center justify-between pb-6 gap-6 glass-panel p-6 relative">
       <div className="flex items-center gap-4 relative z-10 min-w-0 max-w-full md:shrink-0">
@@ -32,6 +33,16 @@ function Header({ onApplySource, recentSources, onRemoveRecent, onClearRecent, r
           <BookOpen className="w-4 h-4" />
           READ DOCS
         </a>
+
+        <button
+          type="button"
+          onClick={onShowShortcuts}
+          className="glass-button px-4 py-3 flex items-center justify-center gap-2 whitespace-nowrap"
+          aria-keyshortcuts="?"
+        >
+          <Keyboard className="w-4 h-4" />
+          SHORTCUTS
+        </button>
 
         <SourceForm onApply={onApplySource} recentSources={recentSources} onRemoveRecent={onRemoveRecent} onClearRecent={onClearRecent} refreshing={refreshing} />
       </div>
