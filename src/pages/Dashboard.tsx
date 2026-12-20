@@ -1,8 +1,11 @@
 import { useState, useMemo, useCallback, useContext, useRef } from 'react';
 import { ChevronDown, Zap, Clock, FlaskConical, ScanSearch } from 'lucide-react';
 import type { SnapshotHistory } from '../api';
-import { comparisonRows, functionHistory, functionKey, functionSummaries, detectRegressions, hasUsableMemory, largestRegression, METRIC_LABELS, MAX_COMPARED, MEMORY_KEY, memoryRows, METRIC_KEYS, snapshotDetail, snapshotNetwork, summarizeNetworks, toChartPoints, toRelativePoints, withRegressionMarks } from '../metrics';
-import type { ChartPoint, MetricKey } from '../metrics';
+import { githubRepoFromUrl } from '../api';
+import { comparisonRows, functionHistory, functionKey, functionSummaries, detectRegressions, regressionOffenders, hasUsableMemory, largestRegression, METRIC_LABELS, MAX_COMPARED, MEMORY_KEY, memoryRows, METRIC_KEYS, metricValue, snapshotDetail, snapshotNetwork, summarizeNetworks, toChartPoints, toRelativePoints, withRegressionMarks } from '../metrics';
+import type { ChartPoint, MetricKey, SeriesRow } from '../metrics';
+import { buildChartCsv, chartCsvFilename, CSV_METRIC_COLUMNS, CSV_METRIC_UNITS, triggerDownload } from '../export';
+import type { CsvColumn } from '../export';
 import Header from '../components/Header';
 import DownloadHistory from '../components/DownloadHistory';
 import RefreshFailed from '../components/RefreshFailed';
@@ -260,6 +263,36 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
   const trends = useMemo(() => findTrends(snapshots, thresholds), [snapshots, thresholds]);
   const capRuleUsable = useMemo(() => capRuleApplies(snapshots), [snapshots]);
   const regression = useMemo(() => detectRegressions(snapshots, thresholds.regressionLimitPct), [snapshots, thresholds.regressionLimitPct]);
+  const offenders = useMemo(() => regressionOffenders(snapshots, thresholds.regressionLimitPct), [snapshots, thresholds.regressionLimitPct]);
+  const repo = useMemo(() => githubRepoFromUrl(source), [source]);
+
+  // The CSV holds the absolute values of the charted snapshots for the current selection:
+  // one column per metric, or per function and metric when functions are compared.
+  const csvColumns = useMemo<CsvColumn[]>(() => {
+    if (selectedFunction !== null) return CSV_METRIC_COLUMNS;
+    return COMPARE_METRICS.flatMap(m =>
+      selection.map(name => ({
+        key: `${functionKey(name)}::${m.key}`,
+        header: `${name} ${m.key} (${CSV_METRIC_UNITS[m.key]})`,
+      })));
+  }, [selectedFunction, selection]);
+  const csvPoints = useMemo<SeriesRow[]>(() => {
+    if (selectedFunction !== null) return chartData;
+    return visibleSnapshots.map(snapshot => {
+      const row: SeriesRow = { commit: snapshot.commit_sha.substring(0, 7) };
+      for (const name of selection) {
+        for (const m of COMPARE_METRICS) {
+          row[`${functionKey(name)}::${m.key}`] = metricValue(snapshot, name, m.key);
+        }
+      }
+      return row;
+    });
+  }, [selectedFunction, chartData, visibleSnapshots, selection]);
+  const downloadCsv = () => {
+    const csvSelection = selectedFunction === 'all' ? [] : selectedFunction === null ? selection : [selectedFunction];
+    const csv = buildChartCsv(csvPoints, csvColumns);
+    triggerDownload(chartCsvFilename(source, csvSelection), new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  };
   // The largest rise, written as the tables write a change.
   const regressionDetail = useMemo(() => {
     const worst = largestRegression(snapshots, thresholds.regressionLimitPct);
@@ -407,6 +440,8 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
       <StatusCards
         latestSnapshot={snapshots[snapshots.length - 1]}
         regression={regression}
+        offenders={offenders}
+        onSelect={onSelect}
         functionCount={allFunctions.length}
         regressionDetail={regressionDetail}
         regressionLimitPct={thresholds.regressionLimitPct}
@@ -481,6 +516,14 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
               )}
             </div>
           )}
+          <button
+            type="button"
+            onClick={downloadCsv}
+            className="glass-button px-3 py-2 text-xs whitespace-nowrap focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00ff9d]"
+            aria-label="Download CSV of the charted data"
+          >
+            Download CSV
+          </button>
           <button
             type="button"
             onClick={() => openSnapshot(snapshots.length - 1)}
@@ -751,7 +794,7 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
           resetKey={tableResetKey}
         >
           {selectedFunction === 'all' ? (
-            <FunctionsTable summaries={summaries} onSelect={onSelect} sourceKey={sourceKey} context={exportContext} showMemory={showMemory} mode={changeMode} />
+            <FunctionsTable summaries={summaries} onSelect={onSelect} sourceKey={sourceKey} repo={repo} context={exportContext} showMemory={showMemory} mode={changeMode} />
           ) : (
             selectedHistories.map(h => (
               <FunctionHistoryTable
@@ -763,6 +806,7 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
                 pinnedIndex={pinnedIndex}
                 onOpen={openSnapshot}
                 context={exportContext}
+                repo={repo}
                 showMemory={showMemory}
                 mode={changeMode}
                 commitNotes={notes}

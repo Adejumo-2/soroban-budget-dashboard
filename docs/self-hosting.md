@@ -21,7 +21,7 @@ The site is now in `dist/`. Build it again after every update (see [Updating](#u
 
 ## Response headers
 
-The live site sends these headers on every response:
+The live site sends these headers on every response except `/embed.html`:
 
 - `Content-Security-Policy`:
   `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`
@@ -30,13 +30,17 @@ The live site sends these headers on every response:
 - `Referrer-Policy: no-referrer`
 - `Permissions-Policy: camera=(), microphone=(), geolocation=()`
 
+`/embed.html`, the read-only chart page meant for other sites to frame, gets the same headers
+without `X-Frame-Options`, and with `frame-ancestors *` in place of `frame-ancestors 'none'`.
+Every other path, including `/embed` and `/embedded`, keeps the main headers.
+
 `script-src 'self'` means only scripts from your own site run. `connect-src 'self' https:` lets the
 page read histories from the same site and from any public `https://` URL you enter. The page never
 sends a token and never reads private data on its own.
 
 ## Option 1: nginx
 
-The repository's `docker/default.conf` and `docker/security-headers.conf` are an nginx 1.29
+The repository's `docker/default.conf`, `docker/security-headers.conf` and `docker/embed-headers.conf` are an nginx 1.31
 configuration that works as-is inside the project's container. To use your own nginx, copy the
 server block below into `/etc/nginx/conf.d/dashboard.conf`. Put the five `add_header` lines
 directly in the `server` block, or in a file included there:
@@ -70,6 +74,16 @@ server {
         expires -1;
     }
 
+    # The read-only chart page may be framed by other sites. Its own add_header lines replace
+    # the server's, so it sends no X-Frame-Options and allows any frame ancestor.
+    location = /embed.html {
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors *" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "no-referrer" always;
+        add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+        try_files $uri =404;
+    }
+
     # Optional: private history files served from the same site.
     location /histories/ {
         alias /srv/budgetgate-histories/;
@@ -83,8 +97,8 @@ server {
 ```
 
 Important nginx rule: a `location` block that has its own `add_header` drops every `add_header`
-inherited from the `server` block. Keep all five headers in one place and add none inside a
-`location`.
+inherited from the `server` block. Keep the five headers in the `server` block and add none
+inside a `location`, except in `location = /embed.html`, which uses this rule on purpose.
 
 Copy `dist/` to `/var/www/budgetgate-dashboard`, check the config with `nginx -t`, then reload
 nginx (`nginx -s reload` or `systemctl reload nginx`). Open `http://dashboard.internal:8080/`.
@@ -116,6 +130,11 @@ Both hosts serve a folder of files and read a plain `_headers` file next to the 
      Referrer-Policy: no-referrer
      Permissions-Policy: camera=(), microphone=(), geolocation=()
    ```
+
+   With these lines `/embed.html` cannot be framed either, so the embeddable chart does not work
+   in another site. Allowing it only on that page needs a per-path rule that replaces the two
+   framing headers; check how your host combines matching rules before you try, since a header
+   added by `/*` and again by `/embed.html` may be sent twice, and the stricter one then wins.
 
 3. Add a file named `_redirects` inside `dist/` for the single-page app:
 
@@ -195,7 +214,7 @@ refresh.
 ## Versions checked
 
 - Build: Node.js 24 (`npm ci`, `npm run build`).
-- nginx: 1.29 Alpine (`nginxinc/nginx-unprivileged:1.29-alpine`), the image in `Dockerfile`.
+- nginx: 1.31 Alpine (`nginxinc/nginx-unprivileged:1.31-alpine`), the image in `Dockerfile`.
 - Static host syntax: Netlify `_headers` and `_redirects` files (the same format Cloudflare Pages
   accepts).
 
