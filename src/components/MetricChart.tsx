@@ -31,6 +31,8 @@ interface MetricChartProps {
   // Fit the vertical axis to the data instead of starting it at 0, for a section of the history.
   // It is the default only: a `mode` the reader chose wins. Neither applies to the relative view.
   fitAxis?: boolean;
+  // The reader's notes by commit (first seven characters), drawn where the commit is in the data.
+  commitNotes?: Record<string, string>;
   // When set, the horizontal axis is time, not commits: the time of each row of data, in
   // milliseconds, oldest first.
   times?: number[];
@@ -120,7 +122,7 @@ function describe(data: SeriesRow[], s: MetricSeries, unit: Unit, settings: Numb
   return `${s.name}: ${exactNumber(first[s.key] as number, unit, settings.locale)} at ${first.commit}, ${exactNumber(last[s.key] as number, unit, settings.locale)} at ${last.commit}.`;
 }
 
-function MetricChart({ title, unit, data, series, bases, fitAxis, pinnedIndex, onHover, onPin, mode, chartId, onModeChange, markers = false, sum = false, times }: MetricChartProps) {
+function MetricChart({ title, unit, data, series, bases, fitAxis, pinnedIndex, onHover, onPin, mode, chartId, onModeChange, markers = false, sum = false, times, commitNotes }: MetricChartProps) {
   const settings = useContext(NumberSettingsContext);
   // The chart's units are the metrics' own: instructions, bytes or entries.
   const numberUnit = unit as Unit;
@@ -150,6 +152,10 @@ function MetricChart({ title, unit, data, series, bases, fitAxis, pinnedIndex, o
   };
   const only = (key: string) => { setRefused(false); setHiddenKeys(new Set(keys.filter(k => k !== key))); };
   const showAll = () => { setRefused(false); setHiddenKeys(new Set()); };
+  // The reader's notes on the commits in the data, with where each sits on the horizontal axis.
+  const noted = commitNotes
+    ? data.flatMap((point, i) => (commitNotes[point.commit] !== undefined ? [{ commit: point.commit, text: commitNotes[point.commit], x: timed ? times?.[i] : point.commit }] : []))
+    : [];
   const reported = relative
     ? series.some(s => bases[s.key]?.status !== 'unreported')
     : data.some(point => series.some(s => typeof point[s.key] === 'number'));
@@ -280,15 +286,19 @@ function MetricChart({ title, unit, data, series, bases, fitAxis, pinnedIndex, o
                     return `${text} ◆ ${percent(rise)} since the previous measurement${sum ? ' (sum of all functions)' : ''}`;
                   }}
                   labelFormatter={(label, payload) => {
-                    if (!timed) return label;
-                    const commit = payload?.[0]?.payload?.commit;
-                    return `${formatFull(Number(label))}${commit ? ` · ${commit}` : ''}`;
+                    const commit = timed ? payload?.[0]?.payload?.commit : String(label);
+                    const note = typeof commit === 'string' ? commitNotes?.[commit] : undefined;
+                    const text = timed ? `${formatFull(Number(label))}${commit ? ` · ${commit}` : ''}` : String(label);
+                    return note !== undefined ? `${text}: ${note}` : text;
                   }}
                   cursor={{ stroke: 'rgba(0,255,157,0.5)', strokeWidth: 1, strokeDasharray: '4 4' }}
                   // Each chart keeps its tooltip inside its own box, so they never overlap or leave the screen.
                   allowEscapeViewBox={{ x: false, y: false }}
                   isAnimationActive={false}
                 />
+                {noted.map(n => (
+                  <ReferenceLine key={`note-${n.commit}`} x={n.x} stroke="#ff0080" strokeDasharray="3 3" label={{ value: 'note', position: 'insideTopLeft', fill: '#ff0080', fontSize: 10, fontFamily: 'monospace' }} />
+                ))}
                 {pinnedIndex !== null && data[pinnedIndex] && (
                   // shortcut: positioned by commit label, so two snapshots with the same short SHA share a line; key by index if that shows up.
                   <ReferenceLine x={timed ? times?.[pinnedIndex] : data[pinnedIndex].commit} stroke="#ffffff" strokeWidth={2} ifOverflow="hidden" />
@@ -319,6 +329,11 @@ function MetricChart({ title, unit, data, series, bases, fitAxis, pinnedIndex, o
               </LineChart>
             </ResponsiveContainer>
           </div>
+          {noted.length > 0 && (
+            <ul aria-label={`${title} notes`} className="mt-3 space-y-1 text-[10px] text-[#00ff9d]/80">
+              {noted.map(n => <li key={n.commit} className="break-words"><span className="text-[#ff0080] font-bold">Note on {n.commit}:</span> {n.text}</li>)}
+            </ul>
+          )}
           {series.length > 1 && (
             <SeriesLegend title={title} series={series} hidden={hidden} onToggle={toggle} onOnly={only} onShowAll={showAll} refused={refused} />
           )}

@@ -2698,7 +2698,8 @@ describe('memory', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Show history of bump' }));
 
     const rows = within(screen.getByRole('region', { name: 'History of bump' })).getAllByRole('row').slice(1);
-    const memoryCell = (row: HTMLElement) => within(row).getAllByRole('cell').at(-2)!.textContent;
+    // The last cells are the share of the network cap and the reader's note (#242).
+    const memoryCell = (row: HTMLElement) => within(row).getAllByRole('cell').at(-3)!.textContent;
     expect(rows.map(memoryCell)).toEqual(['not reported', '1,500,000 B1,500,000 bytes+50%', '1,000,000 B1,000,000 bytes']);
   });
 
@@ -3289,5 +3290,131 @@ describe('functions in the total', () => {
 
     fireEvent.click(within(group).getByRole('button', { name: 'Include all' }));
     expect(screen.getByText(/^CPU instructions: 400 instructions at aaaaaaa, 420 instructions at bbbbbbb/)).toBeInTheDocument();
+  });
+});
+
+describe('notes on commits', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+  });
+
+  const history = () => ({
+    snapshots: [
+      snapshot('aaaaaaa1111', [fn('mint', 100), fn('burn', 200)]),
+      snapshot('bbbbbbb2222', [fn('mint', 120), fn('burn', 200)]),
+    ],
+  });
+  const panel = () => screen.getByRole('group', { name: 'Notes on commits' });
+  const NOTES_KEY = 'soroban-budget-dashboard:commit-notes:sample-data';
+
+  async function addNote(commit: string, text: string) {
+    fireEvent.change(within(panel()).getByRole('combobox', { name: /Commit/ }), { target: { value: commit } });
+    fireEvent.change(within(panel()).getByRole('textbox', { name: /Note/ }), { target: { value: text } });
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Save note' }));
+  }
+
+  it('adds a note to a commit, keeps it in this browser, and says that others do not see it', async () => {
+    fetchHistory.mockResolvedValue(history());
+    render(<App />);
+    await screen.findByRole('group', { name: 'Notes on commits' });
+    expect(within(panel()).getByText(/Nobody else sees them/)).toBeInTheDocument();
+
+    await addNote('bbbbbbb', 'Switched to the new storage layout');
+    expect(within(panel()).getByRole('status')).toHaveTextContent('Saved the note on bbbbbbb.');
+    expect(within(within(panel()).getByRole('list', { name: 'Saved notes' })).getByText('Switched to the new storage layout')).toBeInTheDocument();
+    expect(JSON.parse(window.localStorage.getItem(NOTES_KEY) ?? '{}')).toEqual({ bbbbbbb: 'Switched to the new storage layout' });
+  });
+
+  it('shows the note in the history table, and removes it', async () => {
+    fetchHistory.mockResolvedValue(history());
+    render(<App />);
+    await screen.findByRole('group', { name: 'Notes on commits' });
+    await addNote('aaaaaaa', 'First measurement');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'mint' }));
+    const table = screen.getByRole('region', { name: 'History of mint' });
+    const row = within(table).getByRole('row', { name: /aaaaaaa/ });
+    expect(within(row).getByText('First measurement')).toBeInTheDocument();
+    expect(within(table).getByRole('columnheader', { name: 'Your note' })).toBeInTheDocument();
+
+    fireEvent.change(within(panel()).getByRole('textbox', { name: /Note/ }), { target: { value: '' } });
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Remove note' }));
+    expect(within(table).queryByText('First measurement')).not.toBeInTheDocument();
+    expect(window.localStorage.getItem(NOTES_KEY)).toBeNull();
+  });
+
+  it('shows a note on a chart and never as HTML', async () => {
+    drawCharts.drawn = true;
+    try {
+      fetchHistory.mockResolvedValue(history());
+      render(<App />);
+      await screen.findByRole('group', { name: 'Notes on commits' });
+      await addNote('bbbbbbb', '<img src=x onerror=alert(1)> <b>bold</b>');
+      const chart = screen.getByRole('region', { name: 'CPU instructions' });
+      expect(within(chart).getByText(/Note on bbbbbbb:/)).toBeInTheDocument();
+      expect(within(chart).getByText(/<img src=x onerror=alert\(1\)> <b>bold<\/b>/)).toBeInTheDocument();
+      expect(chart.querySelector('img, b')).toBeNull();
+      expect(document.querySelector('img[src="x"]')).toBeNull();
+    } finally {
+      drawCharts.drawn = false;
+    }
+  });
+
+  it('keeps notes for each data source apart and loads them back with the source', async () => {
+    window.localStorage.setItem('soroban-budget-dashboard:commit-notes:https%3A%2F%2Fexample.com%2Fa.json', JSON.stringify({ bbbbbbb: 'Only for source A' }));
+    fetchHistory.mockResolvedValue(history());
+    render(<App />);
+    await screen.findByRole('group', { name: 'Notes on commits' });
+    expect(within(panel()).queryByRole('list', { name: 'Saved notes' })).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByPlaceholderText('Data source URL'), { target: { value: 'https://example.com/a.json' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Data' }));
+    await waitFor(() => expect(fetchHistory).toHaveBeenCalledTimes(2));
+    expect((await screen.findAllByText('Only for source A')).length).toBeGreaterThan(0);
+  });
+
+  it('exports the notes without the source address, and imports them again', async () => {
+    fetchHistory.mockResolvedValue(history());
+    render(<App />);
+    await screen.findByRole('group', { name: 'Notes on commits' });
+    await addNote('aaaaaaa', 'one');
+
+    const blobs: Blob[] = [];
+    URL.createObjectURL = vi.fn((blob: Blob) => { blobs.push(blob); return 'blob:notes'; });
+    URL.revokeObjectURL = vi.fn();
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Export notes' }));
+    expect(click).toHaveBeenCalledTimes(1);
+    const exported = await blobs[0].text();
+    expect(JSON.parse(exported)).toEqual({ format: 'commit-notes', version: 1, notes: { aaaaaaa: 'one' } });
+    click.mockRestore();
+
+    const file = new File([JSON.stringify({ format: 'commit-notes', version: 1, notes: { bbbbbbb: 'two', ccccccc: '', ddddddd: 5 } })], 'notes.json', { type: 'application/json' });
+    fireEvent.change(within(panel()).getByLabelText('Import notes'), { target: { files: [file] } });
+    await waitFor(() => expect(within(panel()).getByRole('status')).toHaveTextContent('Imported 1 note; skipped 2 entries that could not be used.'));
+    expect(JSON.parse(window.localStorage.getItem(NOTES_KEY) ?? '{}')).toEqual({ aaaaaaa: 'one', bbbbbbb: 'two' });
+  });
+
+  it('refuses a file that is not a notes file, and changes nothing', async () => {
+    fetchHistory.mockResolvedValue(history());
+    render(<App />);
+    await screen.findByRole('group', { name: 'Notes on commits' });
+    await addNote('aaaaaaa', 'keep me');
+    for (const [content, message] of [['not json', 'That file is not valid JSON.'], [JSON.stringify({ hello: 1 }), 'That file is not a notes file exported from this dashboard.'], [JSON.stringify({ format: 'commit-notes', version: 9, notes: {} }), 'That notes file has a version this dashboard does not know.']] as const) {
+      fireEvent.change(within(panel()).getByLabelText('Import notes'), { target: { files: [new File([content], 'x.json')] } });
+      await waitFor(() => expect(within(panel()).getByRole('status')).toHaveTextContent(message));
+    }
+    expect(JSON.parse(window.localStorage.getItem(NOTES_KEY) ?? '{}')).toEqual({ aaaaaaa: 'keep me' });
+  });
+
+  it('says so when the browser does not allow saving, and keeps the note for the page', async () => {
+    fetchHistory.mockResolvedValue(history());
+    render(<App />);
+    await screen.findByRole('group', { name: 'Notes on commits' });
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked'); });
+    await addNote('aaaaaaa', 'not saved');
+    expect(within(panel()).getByRole('alert')).toHaveTextContent('These notes are not saved: this browser did not allow it');
+    expect(within(within(panel()).getByRole('list', { name: 'Saved notes' })).getByText('not saved')).toBeInTheDocument();
+    vi.restoreAllMocks();
   });
 });

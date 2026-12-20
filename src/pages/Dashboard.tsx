@@ -43,6 +43,9 @@ import { clearRecentSources, forgetRecentSource, loadRecentSources, rememberRece
 import { CHART_GUIDE_URL } from '../docsLinks';
 import { notMeasured } from '../historyFile';
 import { useHistory } from '../useHistory';
+import { useNotes } from '../useNotes';
+import { shortCommit } from '../notes';
+import CommitNotes from '../components/CommitNotes';
 import { usePageTitle } from '../usePageTitle';
 import type { PageState } from '../pageTitle';
 import type { FetchInfo, HistoryState } from '../useHistory';
@@ -302,6 +305,13 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
   const toggleCompared = (name: string) =>
     onSelectionChange(selection.includes(name) ? selection.filter(n => n !== name) : [...selection, name].slice(0, MAX_COMPARED));
   const tableResetKey = useMemo(() => ({ history, selection }), [history, selection]);
+  // The reader's own notes on commits, for this source.
+  const { notes, saved: notesSaved, setNote, merge: importNotes } = useNotes(sourceKey);
+  const noteCommits = useMemo(
+    () => snapshots.map(s => ({ commit: shortCommit(s.commit_sha), generatedAt: s.generated_at })).reverse(),
+    [snapshots]
+  );
+
   // Compact or exact numbers, bytes or KiB: kept in this browser.
   const [numberSettings, setNumberSettings] = useState<NumberSettings>(() => loadNumberSettings());
   const changeNumberSettings = useCallback((change: Partial<NumberSettings>) => {
@@ -371,6 +381,7 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
 
       <FunctionChanges snapshots={snapshots} onSelect={onSelect} />
 
+      <CommitNotes commits={noteCommits} notes={notes} saved={notesSaved} onSetNote={setNote} onImport={importNotes} />
       {snapshots.length > 1 && <ReleaseSummary snapshots={snapshots} sourceKey={sourceKey} />}
 
       {/* Charts Section */}
@@ -585,7 +596,7 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
         {selectedFunction === null ? (
           comparison.map(c => (
             <ErrorBoundary key={c.key} level="section" sectionName={`${c.title} chart`} resetKey={history}>
-              <MetricChart title={c.title} unit={c.unit} data={c.data} series={c.series} bases={c.bases} fitAxis={zoomed} pinnedIndex={chartPinned} onHover={hoverChart} onPin={pinChart} chartId={c.key} mode={axisModes[c.key]} onModeChange={changeAxisMode} markers={markers} times={chartTimes} />
+              <MetricChart title={c.title} unit={c.unit} data={c.data} series={c.series} bases={c.bases} fitAxis={zoomed} pinnedIndex={chartPinned} onHover={hoverChart} onPin={pinChart} chartId={c.key} mode={axisModes[c.key]} onModeChange={changeAxisMode} markers={markers} times={chartTimes} commitNotes={notes} />
             </ErrorBoundary>
           ))
         ) : stacked ? (
@@ -604,6 +615,7 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
               series={CPU_SERIES}
               bases={bases}
               fitAxis={zoomed}
+              commitNotes={notes}
               times={chartTimes}
               markers={markers}
               sum={selectedFunction === 'all'}
@@ -623,6 +635,7 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
               series={BYTES_SERIES}
               bases={bases}
               fitAxis={zoomed}
+              commitNotes={notes}
               times={chartTimes}
               markers={markers}
               sum={selectedFunction === 'all'}
@@ -642,6 +655,7 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
               series={ENTRIES_SERIES}
               bases={bases}
               fitAxis={zoomed}
+              commitNotes={notes}
               times={chartTimes}
               markers={markers}
               sum={selectedFunction === 'all'}
@@ -707,6 +721,7 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
                 onOpen={openSnapshot}
                 context={exportContext}
                 showMemory={showMemory}
+                commitNotes={notes}
               />
             ))
           )}
