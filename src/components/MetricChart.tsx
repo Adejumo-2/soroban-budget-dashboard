@@ -2,6 +2,8 @@ import { memo, useContext, useMemo, useState } from 'react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine } from 'recharts';
 import { REGRESSION_LIMIT_PCT, riseKey } from '../metrics';
 import { pointIndex, SYNC_ID } from '../chartSync';
+import HelpTip from './HelpTip';
+import { helpFor } from '../metricHelp';
 import type { RelativeBase, SeriesRow } from '../metrics';
 import { formatFull, formatTick, timeTicks, zoneLabel } from '../timeAxis';
 import { exactNumber, formatChange, shortNumber } from '../numbers';
@@ -187,7 +189,8 @@ function MetricChart({ title, unit, data, series, bases, fitAxis, pinnedIndex, o
         available={reported}
         heading={
           <>
-            {title}{' '}
+            {title}
+            {helpFor(title) && <HelpTip help={helpFor(title)!} />}{' '}
             <span className="text-[#00ff9d]/60 font-normal">
               ({relative ? `% change since ${data[0]?.commit ?? 'the first snapshot'}` : unit})
             </span>

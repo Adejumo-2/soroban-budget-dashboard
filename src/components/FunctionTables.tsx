@@ -15,6 +15,8 @@ import { formatChange, formatDecimal, METRIC_UNITS, numberFormatter } from '../n
 import type { ShownNumber } from '../numbers';
 import { NumberSettingsContext } from '../numberContext';
 import { Num } from './Num';
+import HelpTip from './HelpTip';
+import { helpFor } from '../metricHelp';
 
 const COLUMNS = METRIC_COLUMNS;
 
@@ -159,9 +161,9 @@ function SummaryTable({
             <th className={th} scope="col">Function</th>
             <th className={th} scope="col">Measured at</th>
             {trendMetric && <th className={`${th} ${trendCell}`} scope="col">Trend, last {TREND_WINDOW}</th>}
-            {COLUMNS.map(c => <th key={c.key} className={`${th} text-right`} scope="col">{c.label}</th>)}
+            {COLUMNS.map(c => <th key={c.key} className={`${th} text-right`} scope="col">{c.label}<HelpTip help={helpFor(c.label)!} /></th>)}
             {showMemory && <th className={`${th} text-right`} scope="col">Memory bytes</th>}
-            <th className={`${th} text-right`} scope="col">Of network cap</th>
+            <th className={`${th} text-right`} scope="col">Of network cap<HelpTip help={helpFor('Of network cap')!} /></th>
           </tr>
         </thead>
         <tbody>
@@ -421,9 +423,9 @@ function FunctionHistoryTableView({ name, rows, onBack, context, highlightedInde
             <tr className="border-b border-[#00ff9d]/20">
               <th className={th} scope="col">Commit</th>
               <th className={th} scope="col">Generated</th>
-              {COLUMNS.map(c => <th key={c.key} className={`${th} text-right`} scope="col">{c.label}</th>)}
+              {COLUMNS.map(c => <th key={c.key} className={`${th} text-right`} scope="col">{c.label}<HelpTip help={helpFor(c.label)!} /></th>)}
               {showMemory && <th className={`${th} text-right`} scope="col">Memory bytes</th>}
-              <th className={`${th} text-right`} scope="col">Of network cap</th>
+              <th className={`${th} text-right`} scope="col">Of network cap<HelpTip help={helpFor('Of network cap')!} /></th>
               <th className={th} scope="col">Your note</th>
             </tr>
           </thead>
