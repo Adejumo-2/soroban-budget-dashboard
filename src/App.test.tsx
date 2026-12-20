@@ -2162,7 +2162,7 @@ describe('readable numbers', () => {
     expect(copy.defaultPrevented).toBe(true);
     const [type, text] = setData.mock.calls[0];
     expect(type).toBe('text/plain');
-    expect((text as string).split('\t').slice(2, 5)).toEqual(['38,214,556+0.6%', '2,048 B+33.3%', '80 B±0%']);
+    expect((text as string).split('\t').slice(3, 6)).toEqual(['38,214,556+0.6%', '2,048 B+33.3%', '80 B±0%']);
     window.getSelection()!.removeAllRanges();
   });
 
@@ -2523,5 +2523,72 @@ describe('memory', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'All functions' })[0]);
     fireEvent.click(screen.getByRole('button', { name: 'By function' }));
     expect(screen.queryByRole('region', { name: 'Memory' })).not.toBeInTheDocument();
+  });
+});
+
+describe('trend line in the functions table', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+  });
+
+  const trendHistory: SnapshotHistory = {
+    snapshots: [
+      snapshot('aaaaaaa', [fn('bump', 100), fn('greet', 50)]),
+      snapshot('bbbbbbb', [fn('bump', 105), fn('greet', 50)]),
+      snapshot('ccccccc', [fn('bump', 112), fn('greet', 40)]),
+    ],
+  };
+
+  it('shows each function\'s CPU trend with a text alternative', async () => {
+    fetchHistory.mockResolvedValue(trendHistory);
+    render(<App />);
+    const table = await screen.findByRole('region', { name: 'Functions' });
+
+    expect(within(table).getByRole('columnheader', { name: 'Trend, last 20' })).toBeInTheDocument();
+    expect(within(table).getByRole('img', { name: 'CPU instructions rose 12% over 3 measurements' })).toBeInTheDocument();
+    expect(within(table).getByRole('img', { name: 'CPU instructions fell 20% over 3 measurements' })).toBeInTheDocument();
+  });
+
+  it('follows the chosen metric, and can be turned off', async () => {
+    fetchHistory.mockResolvedValue(trendHistory);
+    render(<App />);
+    const table = await screen.findByRole('region', { name: 'Functions' });
+
+    fireEvent.change(within(table).getByRole('combobox', { name: 'Trend line' }), { target: { value: 'write_bytes' } });
+    expect(within(table).getAllByRole('img', { name: /^Write bytes / })).toHaveLength(2);
+
+    fireEvent.change(within(table).getByRole('combobox', { name: 'Trend line' }), { target: { value: '' } });
+    expect(within(table).queryByRole('columnheader', { name: 'Trend, last 20' })).not.toBeInTheDocument();
+    expect(within(table).queryAllByRole('img', { name: /measurement/ })).toHaveLength(0);
+  });
+
+  it('leaves a gap for a function missing from a snapshot, as unknown, not zero', async () => {
+    fetchHistory.mockResolvedValue({
+      snapshots: [
+        snapshot('aaaaaaa', [fn('bump', 100)]),
+        snapshot('bbbbbbb', [fn('bump', 100), fn('bump', 300)]),
+        snapshot('ccccccc', [fn('bump', 120)]),
+      ],
+    });
+    render(<App />);
+    const table = await screen.findByRole('region', { name: 'Functions' });
+
+    expect(within(table).getByRole('img', { name: 'CPU instructions rose 20% over 3 measurements, 1 not reported' })).toBeInTheDocument();
+  });
+
+  it('draws 50 functions over 200 snapshots quickly', async () => {
+    const names = Array.from({ length: 50 }, (_, i) => `fn_${i}`);
+    fetchHistory.mockResolvedValue({
+      snapshots: Array.from({ length: 200 }, (_, s) => snapshot(`c${String(s).padStart(6, '0')}`, names.map((name, i) => fn(name, 1000 + i + (s % 7))))),
+    });
+    render(<App />);
+    const table = await screen.findByRole('region', { name: 'Functions' });
+
+    expect(within(table).getAllByRole('img', { name: /^CPU instructions .* over 20 measurements$/ })).toHaveLength(50);
+    const started = performance.now();
+    fireEvent.change(within(table).getByRole('combobox', { name: 'Trend line' }), { target: { value: 'read_bytes' } });
+    expect(within(table).getAllByRole('img', { name: /^Read bytes / })).toHaveLength(50);
+    expect(performance.now() - started).toBeLessThan(500);
   });
 });
