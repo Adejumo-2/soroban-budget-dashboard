@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { Snapshot, SnapshotFunction } from './api';
-import { compareFunctionNames, comparisonRows, functionChanges, functionHistory, functionKey, functionStability, functionSummaries, groupFunctionSummaries, detectRegressions, largestRegression, MIN_STABILITY_MEASUREMENTS, REGRESSION_LIMIT_PCT, riseKey, STABILITY_WINDOW, withRegressionMarks, heatMapRows, hasUsableMemory, MEMORY_KEY, memoryRows, memoryValue, METRIC_KEYS, metricValue, OTHER_KEY, STACK_NAMED, stackedSeries, toChartPoints, snapshotDetail, topMovers, toRelativePoints, summarizeNetworks, usableMemory, TREND_WINDOW } from './metrics';
+import { compareFunctionNames, comparisonRows, functionChanges, functionHistory, functionKey, functionStability, functionSummaries, groupFunctionSummaries, detectRegressions, largestRegression, regressionOffenders, MIN_STABILITY_MEASUREMENTS, REGRESSION_LIMIT_PCT, riseKey, STABILITY_WINDOW, withRegressionMarks, heatMapRows, hasUsableMemory, MEMORY_KEY, memoryRows, memoryValue, METRIC_KEYS, metricValue, OTHER_KEY, STACK_NAMED, stackedSeries, toChartPoints, snapshotDetail, topMovers, toRelativePoints, summarizeNetworks, usableMemory, TREND_WINDOW } from './metrics';
 import type { ChartPoint, FunctionRow, MetricKey, SeriesRow } from './metrics';
 
 function fn(name: string, overrides: Partial<SnapshotFunction> = {}): SnapshotFunction {
@@ -81,6 +81,7 @@ describe('functionHistory', () => {
     ], 'bump');
 
     expect(rows.map(r => r.commit)).toEqual(['aaaaaaa', 'bbbbbbb']);
+    expect(rows.map(r => r.commitSha)).toEqual(['aaaaaaa111', 'bbbbbbb222']);
     expect(rows[0].changePct.cpu_instructions).toBeNull();
     expect(rows[1].values.cpu_instructions).toBe(449005);
     expect(rows[1].changePct.cpu_instructions).toBeCloseTo(53.99, 2);
@@ -182,6 +183,44 @@ describe('summarizeNetworks', () => {
       { network: 'testnet', count: 2, lastGeneratedAt: '2026-08-03T10:00:00Z' },
       { network: 'mainnet', count: 1, lastGeneratedAt: '2026-08-02T10:00:00Z' },
     ]);
+  });
+});
+
+describe('regressionOffenders', () => {
+  const cpu = (value: number, name = 'mint') => fn(name, { cpu_instructions: value });
+
+  it('lists each offender with its regressed metrics, before and after, largest first', () => {
+    const offenders = regressionOffenders([
+      snapshot([cpu(291573), cpu(200, 'burn'), cpu(100, 'hold')]),
+      snapshot([cpu(449005), cpu(260, 'burn'), cpu(110, 'hold')]),
+    ]);
+
+    expect(offenders.map(o => [o.name, o.metrics.map(m => [m.key, m.before, m.after])])).toEqual([
+      ['mint', [['cpu_instructions', 291573, 449005]]],
+      ['burn', [['cpu_instructions', 200, 260]]],
+    ]);
+    expect(offenders[0].metrics[0].pctChange).toBeCloseTo(53.99, 2);
+    expect(offenders[1].metrics[0].pctChange).toBe(30);
+  });
+
+  it('includes non-CPU regressions and a rise from zero', () => {
+    const offenders = regressionOffenders([
+      snapshot([fn('mint', { cpu_instructions: 100, write_bytes: 0 })]),
+      snapshot([fn('mint', { cpu_instructions: 100, write_bytes: 50 })]),
+    ]);
+    expect(offenders).toEqual([
+      { name: 'mint', metrics: [{ key: 'write_bytes', before: 0, after: 50, pctChange: null }] },
+    ]);
+  });
+
+  it('has no offenders for a single snapshot or a rise of exactly 10%', () => {
+    expect(regressionOffenders([snapshot([cpu(100)])])).toEqual([]);
+    expect(regressionOffenders([snapshot([cpu(100)]), snapshot([cpu(110)])])).toEqual([]);
+  });
+
+  it('leaves out a name repeated in either snapshot', () => {
+    expect(regressionOffenders([snapshot([cpu(100)]), snapshot([cpu(100), cpu(900)])])).toEqual([]);
+    expect(regressionOffenders([snapshot([cpu(100), cpu(100)]), snapshot([cpu(900)])])).toEqual([]);
   });
 });
 

@@ -1,5 +1,6 @@
 import { memo, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ChevronLeft, ChevronRight, ListTree, History, X } from 'lucide-react';
+import type { GithubRepo } from '../api';
 import { groupFunctionSummaries, MIN_STABILITY_MEASUREMENTS, TREND_WINDOW } from '../metrics';
 import TrendLine from './TrendLine';
 import type { FunctionGroup, FunctionGroupSeparator, FunctionRow, FunctionStability, FunctionSummary, MetricKey, SnapshotDetail } from '../metrics';
@@ -68,6 +69,24 @@ function useMemoryFormat(rows: FunctionRow[]): (value: number) => ShownNumber {
 
 // What "Of network cap" means, so a share gives a feeling for the size of the numbers.
 const CAP_NOTE = 'Of network cap: the largest share of any per-transaction network limit (CPU, read and write bytes, footprint entries) the function used, with the limits read when it was measured. 100% is the most one transaction may use.';
+
+// The commit label, linked to its GitHub commit page when the source names a repository.
+// A missing SHA or a source that is not GitHub stays plain text; a repo is never guessed.
+function CommitCell({ commit, commitSha, repo }: { commit: string; commitSha: string; repo: GithubRepo | null }) {
+  const label = formatCommit(commit);
+  if (commit === '' || commitSha === '' || !repo) return <>{label}</>;
+  const href = `https://github.com/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.repo)}/commit/${encodeURIComponent(commitSha)}`;
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="underline decoration-dotted underline-offset-2 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00ff9d]"
+    >
+      {label}
+    </a>
+  );
+}
 
 // The share on the page; exports keep tableExport's formatCap, which does not round.
 function formatCap(pct: number | null): string {
@@ -175,6 +194,7 @@ function MemoryCell({ row, format }: { row: FunctionRow; format: (value: number)
 function SummaryTable({
   summaries,
   onSelect,
+  repo,
   caption,
   trendMetric,
   showMemory,
@@ -183,6 +203,7 @@ function SummaryTable({
 }: {
   summaries: FunctionSummary[];
   onSelect: (name: string) => void;
+  repo: GithubRepo | null;
   caption: string;
   showMemory: boolean;
   context: ExportContext;
@@ -228,7 +249,7 @@ function SummaryTable({
                 </button>
               </th>
               <td className={`${td} text-[#00ff9d]/70`}>
-                {formatCommit(latest.commit)}
+                <CommitCell commit={latest.commit} commitSha={latest.commitSha} repo={repo} />
                 {!inLatestSnapshot && <span className="ml-2 text-[#ff0080] uppercase">{NOT_IN_LATEST}</span>}
               </td>
               <td className={`${td} text-[#00ff9d]/70 whitespace-normal min-w-48`}>{stabilityText(stability)}</td>
@@ -260,6 +281,8 @@ interface FunctionsTableProps {
   onSelect: (name: string) => void;
   // Identifies the data source, so the grouping choice is remembered per source.
   sourceKey: string;
+  // The GitHub repository to link commits to; null when the source is not a GitHub history.
+  repo: GithubRepo | null;
   // Show a memory column: only when the history has a usable memory value.
   showMemory?: boolean;
   // Source, network, commit and date written above a copied table.
@@ -270,7 +293,7 @@ interface FunctionsTableProps {
 // Latest measurement of every function in the history; each row opens that function's history.
 // Grouping by contract is off by default and only inferred from function names, so it is
 // presented as a display choice rather than a property of the snapshot.
-function FunctionsTableView({ summaries, onSelect, sourceKey, context, showMemory = false, mode }: FunctionsTableProps) {
+function FunctionsTableView({ summaries, onSelect, sourceKey, repo, context, showMemory = false, mode }: FunctionsTableProps) {
   const [choice, setChoice] = useState(() => ({ sourceKey, separator: readStoredGrouping(sourceKey) }));
   const [trendMetric, setTrendMetric] = useState<MetricKey | null>('cpu_instructions');
   const separator = choice.sourceKey === sourceKey ? choice.separator : readStoredGrouping(sourceKey);
@@ -351,7 +374,7 @@ function FunctionsTableView({ summaries, onSelect, sourceKey, context, showMemor
       </div>
 
       {!grouped ? (
-        <SummaryTable summaries={summaries} onSelect={onSelect} caption="All functions" context={context} showMemory={showMemory} trendMetric={trendMetric} mode={mode} />
+        <SummaryTable summaries={summaries} onSelect={onSelect} repo={repo} caption="All functions" context={context} showMemory={showMemory} trendMetric={trendMetric} mode={mode} />
       ) : (
         <div className="space-y-4">
           {grouped.groups.map(group => (
@@ -360,7 +383,7 @@ function FunctionsTableView({ summaries, onSelect, sourceKey, context, showMemor
                 <span className="font-bold">{group.name}</span>
                 <span className="text-[#00ff9d]/60"> · {functionCount(group.summaries.length)} · {largestChangeText(group)}</span>
               </summary>
-              <SummaryTable summaries={group.summaries} onSelect={onSelect} caption={`Functions in ${group.name}`} context={context} showMemory={showMemory} trendMetric={trendMetric} mode={mode} />
+              <SummaryTable summaries={group.summaries} onSelect={onSelect} repo={repo} caption={`Functions in ${group.name}`} context={context} showMemory={showMemory} trendMetric={trendMetric} mode={mode} />
             </details>
           ))}
           {grouped.ungrouped.length > 0 && (
@@ -369,7 +392,7 @@ function FunctionsTableView({ summaries, onSelect, sourceKey, context, showMemor
                 <span className="font-bold">Ungrouped functions</span>
                 <span className="text-[#00ff9d]/60"> · {functionCount(grouped.ungrouped.length)}</span>
               </summary>
-              <SummaryTable summaries={grouped.ungrouped} onSelect={onSelect} caption="Functions without a group" context={context} showMemory={showMemory} trendMetric={trendMetric} mode={mode} />
+              <SummaryTable summaries={grouped.ungrouped} onSelect={onSelect} repo={repo} caption="Functions without a group" context={context} showMemory={showMemory} trendMetric={trendMetric} mode={mode} />
             </details>
           )}
           {grouped.groups.length === 0 && grouped.ungrouped.length === 0 && (
@@ -389,6 +412,7 @@ interface HistoryRowProps {
   formats: ColumnFormats;
   // The memory column's format, or null when the table has no memory column.
   memoryFormat: ((value: number) => ShownNumber) | null;
+  repo: GithubRepo | null;
   onOpen: (index: number) => void;
   // The reader's note on this commit ('' for none).
   note: string;
@@ -396,22 +420,24 @@ interface HistoryRowProps {
 }
 
 // Memoized, so moving the highlight re-renders only the row it leaves and the row it reaches.
-const HistoryRow = memo(function HistoryRow({ row, index, highlighted, pinned, formats, memoryFormat, onOpen, note, mode }: HistoryRowProps) {
+const HistoryRow = memo(function HistoryRow({ row, index, highlighted, pinned, formats, memoryFormat, repo, onOpen, note, mode }: HistoryRowProps) {
   return (
     <tr
       aria-current={pinned ? 'true' : undefined}
       className={`border-b border-[#00ff9d]/10 ${highlighted ? 'bg-[#00ff9d]/15 outline outline-1 outline-[#00ff9d]' : ''}`}
     >
-      <th className={`${td} text-left`} scope="row">
-        <button
-          type="button"
-          onClick={() => onOpen(index)}
-          className="flex items-center gap-1 text-[#00ff9d] font-bold hover:underline"
-          aria-label={`Open details of commit ${formatCommit(row.commit)}`}
-        >
-          {formatCommit(row.commit)}
-          <ChevronRight className="w-3 h-3" />
-        </button>
+      <th className={`${td} text-left text-[#00ff9d] font-bold`} scope="row">
+        <span className="flex items-center gap-1">
+          <CommitCell commit={row.commit} commitSha={row.commitSha} repo={repo} />
+          <button
+            type="button"
+            onClick={() => onOpen(index)}
+            className="flex items-center text-[#00ff9d] hover:underline"
+            aria-label={`Open details of commit ${formatCommit(row.commit)}`}
+          >
+            <ChevronRight className="w-3 h-3" />
+          </button>
+        </span>
       </th>
       <td className={`${td} text-[#00ff9d]/70`}><Time value={row.generatedAt} /></td>
       {row.present ? (
@@ -435,6 +461,8 @@ interface FunctionHistoryTableProps {
   rows: FunctionRow[];
   onBack: () => void;
   context: ExportContext;
+  // The GitHub repository to link commits to; null when the source is not a GitHub history.
+  repo: GithubRepo | null;
   // Snapshot index of the commit highlighted on the charts, and of the one chosen for comparison.
   highlightedIndex: number | null;
   pinnedIndex: number | null;
@@ -447,7 +475,7 @@ interface FunctionHistoryTableProps {
 }
 
 // Every snapshot's measurement of one function, newest first, so a jump can be traced to its commit.
-function FunctionHistoryTableView({ name, rows, onBack, context, highlightedIndex, pinnedIndex, onOpen, showMemory = false, commitNotes, mode }: FunctionHistoryTableProps) {
+function FunctionHistoryTableView({ name, rows, onBack, context, repo, highlightedIndex, pinnedIndex, onOpen, showMemory = false, commitNotes, mode }: FunctionHistoryTableProps) {
   const newestFirst = [...rows].reverse();
   const formats = useColumnFormats(rows);
   const memoryFormat = useMemoryFormat(rows);
@@ -495,6 +523,7 @@ function FunctionHistoryTableView({ name, rows, onBack, context, highlightedInde
                   pinned={index === pinnedIndex}
                   formats={formats}
                   memoryFormat={showMemory ? memoryFormat : null}
+                  repo={repo}
                   onOpen={onOpen}
                   mode={mode}
                   note={commitNotes?.[row.commit] ?? ''}
