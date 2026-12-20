@@ -58,6 +58,7 @@ interface MetricChartProps {
 // Larger labels on the full screen, so they can be read from across a room.
 const fontSize = (large: boolean) => (large ? 14 : 10);
 
+// The same wording and rounding as the tables (numbers.ts).
 function percent(value: number): string {
   return formatChange(value) ?? '';
 }

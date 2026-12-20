@@ -8,9 +8,11 @@ interface StatusCardsProps {
   latestSnapshot: Snapshot;
   regression: RegressionSummary;
   functionCount: number;
+  // The largest rise, in the tables' wording; shown with a regression.
+  regressionDetail?: string;
 }
 
-function StatusCards({ latestSnapshot, regression, functionCount }: StatusCardsProps) {
+function StatusCards({ latestSnapshot, regression, functionCount, regressionDetail }: StatusCardsProps) {
   // With a single snapshot there is nothing to compare, so no regression state either.
   const hasComparison = regression.comparable;
   const regressionStatus = !hasComparison ? 'Not enough snapshots' : regression.hasRegression ? 'Regression Detected' : 'Clear';
@@ -48,6 +50,7 @@ function StatusCards({ latestSnapshot, regression, functionCount }: StatusCardsP
           <p className={`text-[10px] uppercase mt-1 ${tone('text-[#00ff9d]/50', 'text-[#00ff9d]/50', 'text-[#ff0080]/60')}`}>
             {hasComparison ? 'Flags a rise of more than 10% in any of the five metrics, or any rise from 0, since the previous snapshot.' : 'Needs two snapshots to compare.'}
           </p>
+          {hasComparison && regression.hasRegression && regressionDetail && <p className="text-[10px] text-[#ff0080] uppercase mt-1 normal-case">{regressionDetail}</p>}
         </div>
         <div className="relative z-10">
           {!hasComparison ? (

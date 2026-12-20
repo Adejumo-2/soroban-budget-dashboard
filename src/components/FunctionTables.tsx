@@ -15,6 +15,8 @@ import { formatChange, formatDecimal, METRIC_UNITS, numberFormatter } from '../n
 import type { ShownNumber } from '../numbers';
 import { NumberSettingsContext } from '../numberContext';
 import { Num } from './Num';
+import { formatChange as formatMetricChange, isSmallBase } from '../changeFormat';
+import type { ChangeMode } from '../changeFormat';
 import HelpTip from './HelpTip';
 import { helpFor } from '../metricHelp';
 
@@ -98,16 +100,21 @@ function readStoredGrouping(sourceKey: string): '' | FunctionGroupSeparator {
 const th = 'px-4 py-3 text-left text-[10px] font-bold uppercase tracking-widest text-[#00ff9d]/70 whitespace-nowrap';
 const td = 'px-4 py-3 text-xs whitespace-nowrap';
 
-function MetricCell({ row, metric, format }: { row: FunctionRow; metric: MetricKey; format: (value: number) => ShownNumber }) {
+function MetricCell({ row, metric, format, mode }: { row: FunctionRow; metric: MetricKey; format: (value: number) => ShownNumber; mode: ChangeMode }) {
   const value = row.values[metric];
-  const change = formatChange(row.changePct[metric]);
-  const up = (row.changePct[metric] ?? 0) > 0;
+  const measured = { delta: row.change[metric], pct: row.changePct[metric], base: row.base[metric] };
+  const change = formatMetricChange(metric, measured, mode);
+  const up = (measured.delta ?? 0) > 0;
+  const small = isSmallBase({ ...measured, metric });
   return (
     <td className={`${td} text-right tabular-nums ${value === null ? 'text-[#00ff9d]/40' : 'text-white'}`}>
       {value === null ? 'not reported' : <Num shown={format(value)} />}
       {change && (
         // The sign carries the direction; color only repeats it.
-        <span className={`ml-2 ${up ? 'text-[#ff0080]' : 'text-[#00ff9d]/60'}`}>{change}</span>
+        <span className={`ml-2 ${small ? 'text-[#00ff9d]/40' : up ? 'text-[#ff0080]' : 'text-[#00ff9d]/60'}`}>
+          {change}
+          {small && <span className="ml-1 text-[10px] uppercase" title="A large percentage of a very small value">small base</span>}
+        </span>
       )}
     </td>
   );
@@ -135,6 +142,7 @@ function SummaryTable({
   trendMetric,
   showMemory,
   context,
+  mode,
 }: {
   summaries: FunctionSummary[];
   onSelect: (name: string) => void;
@@ -143,6 +151,7 @@ function SummaryTable({
   context: ExportContext;
   // The metric the trend line shows; null hides the column.
   trendMetric: MetricKey | null;
+  mode: ChangeMode;
 }) {
   const trendLabel = COLUMNS.find(c => c.key === trendMetric)?.label ?? '';
   const latestRows = useMemo(() => summaries.map(s => s.latest), [summaries]);
@@ -191,7 +200,7 @@ function SummaryTable({
               )}
               {latest.present ? (
                 <>
-                  {COLUMNS.map(c => <MetricCell key={c.key} row={latest} metric={c.key} format={formats[c.key]} />)}
+                  {COLUMNS.map(c => <MetricCell key={c.key} row={latest} metric={c.key} format={formats[c.key]} mode={mode} />)}
                   {showMemory && <MemoryCell row={latest} format={memoryFormat} />}
                   <td className={`${td} text-right tabular-nums text-[#00ff9d]/70`}>{formatCap(latest.pctOfNetworkCap)}</td>
                 </>
@@ -216,12 +225,13 @@ interface FunctionsTableProps {
   showMemory?: boolean;
   // Source, network, commit and date written above a copied table.
   context: ExportContext;
+  mode: ChangeMode;
 }
 
 // Latest measurement of every function in the history; each row opens that function's history.
 // Grouping by contract is off by default and only inferred from function names, so it is
 // presented as a display choice rather than a property of the snapshot.
-function FunctionsTableView({ summaries, onSelect, sourceKey, context, showMemory = false }: FunctionsTableProps) {
+function FunctionsTableView({ summaries, onSelect, sourceKey, context, showMemory = false, mode }: FunctionsTableProps) {
   const [choice, setChoice] = useState(() => ({ sourceKey, separator: readStoredGrouping(sourceKey) }));
   const [trendMetric, setTrendMetric] = useState<MetricKey | null>('cpu_instructions');
   const separator = choice.sourceKey === sourceKey ? choice.separator : readStoredGrouping(sourceKey);
@@ -251,7 +261,7 @@ function FunctionsTableView({ summaries, onSelect, sourceKey, context, showMemor
             <ListTree className="w-4 h-4" /> Functions
           </h3>
           <p className="text-[10px] text-[#00ff9d]/50 uppercase">
-            Latest measurement of each function, with the change since its previous one. Select a function for its full history.
+            Latest measurement of each function, with the change against the snapshot chosen above. Select a function for its full history.
           </p>
           <p className="text-[10px] text-[#00ff9d]/50 mt-1 max-w-3xl">{CAP_NOTE}</p>
         </div>
@@ -299,7 +309,7 @@ function FunctionsTableView({ summaries, onSelect, sourceKey, context, showMemor
       </div>
 
       {!grouped ? (
-        <SummaryTable summaries={summaries} onSelect={onSelect} caption="All functions" context={context} showMemory={showMemory} trendMetric={trendMetric} />
+        <SummaryTable summaries={summaries} onSelect={onSelect} caption="All functions" context={context} showMemory={showMemory} trendMetric={trendMetric} mode={mode} />
       ) : (
         <div className="space-y-4">
           {grouped.groups.map(group => (
@@ -308,7 +318,7 @@ function FunctionsTableView({ summaries, onSelect, sourceKey, context, showMemor
                 <span className="font-bold">{group.name}</span>
                 <span className="text-[#00ff9d]/60"> · {functionCount(group.summaries.length)} · {largestChangeText(group)}</span>
               </summary>
-              <SummaryTable summaries={group.summaries} onSelect={onSelect} caption={`Functions in ${group.name}`} context={context} showMemory={showMemory} trendMetric={trendMetric} />
+              <SummaryTable summaries={group.summaries} onSelect={onSelect} caption={`Functions in ${group.name}`} context={context} showMemory={showMemory} trendMetric={trendMetric} mode={mode} />
             </details>
           ))}
           {grouped.ungrouped.length > 0 && (
@@ -317,7 +327,7 @@ function FunctionsTableView({ summaries, onSelect, sourceKey, context, showMemor
                 <span className="font-bold">Ungrouped functions</span>
                 <span className="text-[#00ff9d]/60"> · {functionCount(grouped.ungrouped.length)}</span>
               </summary>
-              <SummaryTable summaries={grouped.ungrouped} onSelect={onSelect} caption="Functions without a group" context={context} showMemory={showMemory} trendMetric={trendMetric} />
+              <SummaryTable summaries={grouped.ungrouped} onSelect={onSelect} caption="Functions without a group" context={context} showMemory={showMemory} trendMetric={trendMetric} mode={mode} />
             </details>
           )}
           {grouped.groups.length === 0 && grouped.ungrouped.length === 0 && (
@@ -340,10 +350,11 @@ interface HistoryRowProps {
   onOpen: (index: number) => void;
   // The reader's note on this commit ('' for none).
   note: string;
+  mode: ChangeMode;
 }
 
 // Memoized, so moving the highlight re-renders only the row it leaves and the row it reaches.
-const HistoryRow = memo(function HistoryRow({ row, index, highlighted, pinned, formats, memoryFormat, onOpen, note }: HistoryRowProps) {
+const HistoryRow = memo(function HistoryRow({ row, index, highlighted, pinned, formats, memoryFormat, onOpen, note, mode }: HistoryRowProps) {
   return (
     <tr
       aria-current={pinned ? 'true' : undefined}
@@ -363,7 +374,7 @@ const HistoryRow = memo(function HistoryRow({ row, index, highlighted, pinned, f
       <td className={`${td} text-[#00ff9d]/70`}><Time value={row.generatedAt} /></td>
       {row.present ? (
         <>
-          {COLUMNS.map(c => <MetricCell key={c.key} row={row} metric={c.key} format={formats[c.key]} />)}
+          {COLUMNS.map(c => <MetricCell key={c.key} row={row} metric={c.key} format={formats[c.key]} mode={mode} />)}
           {memoryFormat && <MemoryCell row={row} format={memoryFormat} />}
           <td className={`${td} text-right tabular-nums text-[#00ff9d]/70`}>{formatCap(row.pctOfNetworkCap)}</td>
         </>
@@ -390,10 +401,11 @@ interface FunctionHistoryTableProps {
   showMemory?: boolean;
   // The reader's notes by commit (first seven characters).
   commitNotes?: Record<string, string>;
+  mode: ChangeMode;
 }
 
 // Every snapshot's measurement of one function, newest first, so a jump can be traced to its commit.
-function FunctionHistoryTableView({ name, rows, onBack, context, highlightedIndex, pinnedIndex, onOpen, showMemory = false, commitNotes }: FunctionHistoryTableProps) {
+function FunctionHistoryTableView({ name, rows, onBack, context, highlightedIndex, pinnedIndex, onOpen, showMemory = false, commitNotes, mode }: FunctionHistoryTableProps) {
   const newestFirst = [...rows].reverse();
   const formats = useColumnFormats(rows);
   const memoryFormat = useMemoryFormat(rows);
@@ -405,7 +417,7 @@ function FunctionHistoryTableView({ name, rows, onBack, context, highlightedInde
             <History className="w-4 h-4" /> History: <span className="normal-case">{name}</span>
           </h3>
           <p className="text-[10px] text-[#00ff9d]/50 uppercase">
-            Newest first. Changes are against the previous snapshot that contained this function.
+            Newest first. Changes are against the snapshot chosen above; a rise from 0 has no percentage and is shown as a number.
           </p>
           <p className="text-[10px] text-[#00ff9d]/50 mt-1 max-w-3xl">{CAP_NOTE}</p>
         </div>
@@ -442,6 +454,7 @@ function FunctionHistoryTableView({ name, rows, onBack, context, highlightedInde
                   formats={formats}
                   memoryFormat={showMemory ? memoryFormat : null}
                   onOpen={onOpen}
+                  mode={mode}
                   note={commitNotes?.[row.commit] ?? ''}
                 />
               );
@@ -526,7 +539,7 @@ export function SnapshotDetails({ detail, index, count, onMove, onClose }: Snaps
                   <th className={`${td} text-left text-[#00ff9d] font-bold`} scope="row">{name}</th>
                   {row.present ? (
                     <>
-                      {COLUMNS.map(c => <MetricCell key={c.key} row={row} metric={c.key} format={formats[c.key]} />)}
+                      {COLUMNS.map(c => <MetricCell key={c.key} row={row} metric={c.key} format={formats[c.key]} mode="percent" />)}
                       <td className={`${td} text-right tabular-nums text-[#00ff9d]/70`}>{formatCap(row.pctOfNetworkCap)}</td>
                     </>
                   ) : (

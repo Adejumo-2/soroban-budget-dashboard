@@ -1,7 +1,7 @@
 import { useState, useMemo, useCallback, useContext, useRef } from 'react';
 import { ChevronDown, Zap, Clock, FlaskConical, ScanSearch } from 'lucide-react';
 import type { SnapshotHistory } from '../api';
-import { comparisonRows, functionHistory, functionKey, functionSummaries, detectRegressions, hasUsableMemory, MAX_COMPARED, MEMORY_KEY, memoryRows, METRIC_KEYS, snapshotDetail, snapshotNetwork, summarizeNetworks, toChartPoints, toRelativePoints, withRegressionMarks } from '../metrics';
+import { comparisonRows, functionHistory, functionKey, functionSummaries, detectRegressions, hasUsableMemory, largestRegression, METRIC_LABELS, MAX_COMPARED, MEMORY_KEY, memoryRows, METRIC_KEYS, snapshotDetail, snapshotNetwork, summarizeNetworks, toChartPoints, toRelativePoints, withRegressionMarks } from '../metrics';
 import type { ChartPoint, MetricKey } from '../metrics';
 import Header from '../components/Header';
 import DownloadHistory from '../components/DownloadHistory';
@@ -43,6 +43,10 @@ import { clearRecentSources, forgetRecentSource, loadRecentSources, rememberRece
 import { CHART_GUIDE_URL } from '../docsLinks';
 import { notMeasured } from '../historyFile';
 import { useHistory } from '../useHistory';
+import ChangeControls from '../components/ChangeControls';
+import { formatChange, loadChangeMode, saveChangeMode } from '../changeFormat';
+import type { ChangeMode } from '../changeFormat';
+import type { ChangeBase } from '../metrics';
 import { useNotes } from '../useNotes';
 import { shortCommit } from '../notes';
 import CommitNotes from '../components/CommitNotes';
@@ -227,12 +231,20 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
   const relativeData = useMemo(() => (relative ? toRelativePoints(markedData, METRIC_KEYS) : null), [relative, markedData]);
   const shownData = relativeData ? relativeData.points : markedData;
   const bases = relativeData?.bases;
-  const summaries = useMemo(() => functionSummaries(snapshots), [snapshots]);
+  // How the tables write a change (kept in this browser), and what they measure it against.
+  const [changeMode, setChangeModeState] = useState<ChangeMode>(() => loadChangeMode());
+  const setChangeMode = (mode: ChangeMode) => {
+    setChangeModeState(mode);
+    saveChangeMode(mode);
+  };
+  const [changeBase, setChangeBase] = useState<ChangeBase>({ kind: 'previous' });
+  const baseCommits = useMemo(() => snapshots.map(s => s.commit_sha.substring(0, 7)).reverse(), [snapshots]);
+  const summaries = useMemo(() => functionSummaries(snapshots, changeBase), [snapshots, changeBase]);
   const functionNames = useMemo(() => summaries.map(s => s.name), [summaries]);
   // One history table per selected function: the charts' numbers as text.
   const selectedHistories = useMemo(
-    () => selection.map(name => ({ name, rows: functionHistory(snapshots, name) })),
-    [snapshots, selection]
+    () => selection.map(name => ({ name, rows: functionHistory(snapshots, name, changeBase) })),
+    [snapshots, selection, changeBase]
   );
   // Written above a copied table: where the numbers come from.
   const exportContext = useMemo<ExportContext>(() => {
@@ -242,6 +254,13 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
   const trends = useMemo(() => findTrends(snapshots), [snapshots]);
   const capRuleUsable = useMemo(() => capRuleApplies(snapshots), [snapshots]);
   const regression = useMemo(() => detectRegressions(snapshots), [snapshots]);
+  // The largest rise, written as the tables write a change.
+  const regressionDetail = useMemo(() => {
+    const worst = largestRegression(snapshots);
+    if (!worst) return undefined;
+    const text = formatChange(worst.metric, { delta: worst.after - worst.before, pct: worst.pct, base: worst.before }, 'both');
+    return `Largest rise: ${worst.name}, ${METRIC_LABELS[worst.metric]} ${text}`;
+  }, [snapshots]);
 
   // Snapshot indexes into the whole history: the commit under the pointer on any chart, and the
   // one chosen for comparison, which stays marked and opens its details until it is released.
@@ -373,6 +392,7 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
         latestSnapshot={snapshots[snapshots.length - 1]}
         regression={regression}
         functionCount={allFunctions.length}
+        regressionDetail={regressionDetail}
       />
 
       <TrendAlerts key={sourceKey} trends={trends} capRuleApplies={capRuleUsable} snapshotCount={snapshots.length} onSelect={onSelect} sourceKey={sourceKey} />
@@ -702,13 +722,14 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
             onClose={closeSnapshot}
           />
         )}
+        <ChangeControls mode={changeMode} onModeChange={setChangeMode} base={changeBase} onBaseChange={setChangeBase} commits={baseCommits} />
         <ErrorBoundary
           level="section"
           sectionName={selectedFunction === 'all' ? 'Functions table' : 'Function history tables'}
           resetKey={tableResetKey}
         >
           {selectedFunction === 'all' ? (
-            <FunctionsTable summaries={summaries} onSelect={onSelect} sourceKey={sourceKey} context={exportContext} showMemory={showMemory} />
+            <FunctionsTable summaries={summaries} onSelect={onSelect} sourceKey={sourceKey} context={exportContext} showMemory={showMemory} mode={changeMode} />
           ) : (
             selectedHistories.map(h => (
               <FunctionHistoryTable
@@ -721,6 +742,7 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
                 onOpen={openSnapshot}
                 context={exportContext}
                 showMemory={showMemory}
+                mode={changeMode}
                 commitNotes={notes}
               />
             ))
