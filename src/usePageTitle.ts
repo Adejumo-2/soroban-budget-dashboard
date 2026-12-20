@@ -3,13 +3,14 @@ import { pageIcon, pageTitle } from './pageTitle';
 import type { PageState } from './pageTitle';
 
 // Keeps the tab's title and icon in step with the page. The state of the last load of each source
-// is kept, so loading it again with a different state is marked as a change.
-export function usePageTitle(state: PageState, source: string, selection: string[]) {
+// is kept, so loading it again with a different state is marked as a change. `reloading` is true
+// while the same source loads again with its last history still shown (useHistory's refresh).
+export function usePageTitle(state: PageState, source: string, selection: string[], reloading = false) {
   const lastStates = useRef(new Map<string, PageState>());
   const changeFor = useRef<{ source: string; changed: boolean } | null>(null);
 
   useEffect(() => {
-    if (state === 'loading') {
+    if (state === 'loading' || reloading) {
       changeFor.current = null;
       return;
     }
@@ -18,7 +19,7 @@ export function usePageTitle(state: PageState, source: string, selection: string
     const measured = state === 'regression' || state === 'clear';
     changeFor.current = { source, changed: measured && (before === 'regression' || before === 'clear') && before !== state };
     lastStates.current.set(source, state);
-  }, [state, source]);
+  }, [state, source, reloading]);
 
   useEffect(() => {
     const changed = state !== 'loading' && changeFor.current?.source === source && changeFor.current.changed;
@@ -34,5 +35,5 @@ export function usePageTitle(state: PageState, source: string, selection: string
       document.head.appendChild(icon);
     }
     icon.href = pageIcon(state, changed);
-  }, [state, source, selection]);
+  }, [state, source, selection, reloading]);
 }
