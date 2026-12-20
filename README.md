@@ -31,7 +31,7 @@ The dashboard reads any public JSON history. You can build one with [soroban-bud
 
 ### Build the file with a script
 
-Install core (`v0.2.8` or later) from its [releases](https://github.com/BudgetGate/soroban-budget-core/releases). This script measures the fixture, then adds the snapshot to the history and keeps the last 200 snapshots:
+`budget-core history append` is on core's `main` and comes with the first release after `v0.2.8`; until then, build core from `main` (`go build -o budget-core .` in a clone). This script measures the fixture, then adds the snapshot to the history and keeps the last 200 snapshots:
 
 ```sh
 #!/bin/sh
@@ -57,9 +57,10 @@ pages:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
   script:
     - export PATH="$(go env GOPATH)/bin:$PATH"
-    - go install github.com/budgetgate/soroban-budget-core@v0.2.8
-    - budget-core --fixture budget/fixture.json --rpc-url "$SOROBAN_RPC_URL" --commit-sha "$CI_COMMIT_SHA" --output-json new.json
-    - budget-core history append --history public/history.json new.json --limit 200
+    # go install names the binary soroban-budget-core. Pin a release after v0.2.8 once there is one.
+    - go install github.com/budgetgate/soroban-budget-core@main
+    - soroban-budget-core --fixture budget/fixture.json --rpc-url "$SOROBAN_RPC_URL" --commit-sha "$CI_COMMIT_SHA" --output-json new.json
+    - soroban-budget-core history append --history public/history.json new.json --limit 200
   artifacts:
     paths:
       - public
