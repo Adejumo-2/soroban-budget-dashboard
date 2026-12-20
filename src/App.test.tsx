@@ -3176,3 +3176,118 @@ describe('plain words', () => {
     expect(screen.getByText(/^Measured at:/)).toBeInTheDocument();
   });
 });
+
+describe('legend: hide a line', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+    drawCharts.drawn = true;
+  });
+  afterEach(() => { drawCharts.drawn = false; });
+
+  // Two series in the bytes chart: read bytes and write bytes.
+  const rwHistory = () => ({
+    snapshots: [
+      { ...snapshot('aaaaaaa', [{ ...fn('mint', 100), read_bytes: 1000, write_bytes: 10 }, { ...fn('burn', 200), read_bytes: 3000, write_bytes: 20 }]) },
+      { ...snapshot('bbbbbbb', [{ ...fn('mint', 120), read_bytes: 1200, write_bytes: 12 }, { ...fn('burn', 200), read_bytes: 3000, write_bytes: 20 }]) },
+    ],
+  });
+  const bytesChart = () => screen.getByRole('region', { name: 'Ledger bytes' });
+  const legend = () => within(bytesChart()).getByRole('group', { name: 'Ledger bytes lines' });
+  const lines = () => bytesChart().querySelectorAll('.recharts-line').length;
+  const entry = (name: string) => within(legend()).getByRole('button', { name });
+
+  it('hides and shows a line by choosing it in the legend, announcing the state', async () => {
+    fetchHistory.mockResolvedValue(rwHistory());
+    render(<App />);
+    await screen.findByRole('region', { name: 'Ledger bytes' });
+    expect(lines()).toBe(2);
+    expect(entry('Write bytes')).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(entry('Write bytes'));
+    expect(entry('Write bytes')).toHaveAttribute('aria-pressed', 'false');
+    expect(lines()).toBe(1);
+    expect(within(legend()).getByText('(hidden)')).toBeInTheDocument();
+    expect(within(legend()).getByRole('status')).toHaveTextContent('Showing 1 of 2 lines.');
+    expect(within(bytesChart()).getByText('Write bytes: hidden from the chart.')).toBeInTheDocument();
+    expect(within(bytesChart()).getByText(/^Read bytes: 4,000 bytes at aaaaaaa/)).toBeInTheDocument();
+
+    fireEvent.click(entry('Write bytes'));
+    expect(lines()).toBe(2);
+    expect(within(legend()).getByRole('status')).toHaveTextContent('');
+  });
+
+  it('cannot hide the last visible line, and says so', async () => {
+    fetchHistory.mockResolvedValue(rwHistory());
+    render(<App />);
+    await screen.findByRole('region', { name: 'Ledger bytes' });
+    fireEvent.click(entry('Write bytes'));
+    const last = entry('Read bytes');
+    expect(last).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(last);
+    expect(lines()).toBe(1);
+    expect(last).toHaveAttribute('aria-pressed', 'true');
+    expect(within(legend()).getByRole('status')).toHaveTextContent('At least one line has to stay visible.');
+  });
+
+  it('shows only one line with the second control, and all lines again', async () => {
+    fetchHistory.mockResolvedValue(rwHistory());
+    render(<App />);
+    await screen.findByRole('region', { name: 'Ledger bytes' });
+    fireEvent.click(within(legend()).getByRole('button', { name: 'Show only Read bytes' }));
+    expect(lines()).toBe(1);
+    expect(entry('Write bytes')).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(within(legend()).getByRole('button', { name: 'Show all lines' }));
+    expect(lines()).toBe(2);
+  });
+
+  it('keeps the hidden line when another function is chosen, and starts again with another source', async () => {
+    fetchHistory.mockResolvedValue(rwHistory());
+    render(<App />);
+    await screen.findByRole('region', { name: 'Ledger bytes' });
+    fireEvent.click(entry('Write bytes'));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'mint' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'mint' }));
+    expect(entry('Write bytes')).toHaveAttribute('aria-pressed', 'false');
+    expect(lines()).toBe(1);
+
+    fireEvent.change(screen.getByPlaceholderText('Data source URL'), { target: { value: 'https://example.com/other.json' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Data' }));
+    await waitFor(() => expect(fetchHistory).toHaveBeenCalledTimes(2));
+    await screen.findByRole('region', { name: 'Ledger bytes' });
+    expect(lines()).toBe(2);
+  });
+});
+
+describe('functions in the total', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+  });
+
+  const twoFunctions = () => ({
+    snapshots: [
+      snapshot('aaaaaaa', [fn('mint', 100), fn('burn', 300)]),
+      snapshot('bbbbbbb', [fn('mint', 120), fn('burn', 300)]),
+    ],
+  });
+
+  it('leaves a function out of the total chart and says how many are included', async () => {
+    fetchHistory.mockResolvedValue(twoFunctions());
+    render(<App />);
+    await screen.findByText(/Functions in the total \(2 of 2\)/);
+    const group = screen.getByRole('group', { name: 'Functions in the total' });
+    expect(screen.getByText(/All functions together$/)).toBeInTheDocument();
+
+    fireEvent.click(within(group).getByRole('checkbox', { name: 'Include burn in the total' }));
+    expect(screen.getByText(/Functions in the total \(1 of 2\)/)).toBeInTheDocument();
+    expect(screen.getByText(/All functions together \(1 of 2 functions included\)/)).toBeInTheDocument();
+    // The chart's text version now holds mint alone: 100 then 120 instead of 400 then 420.
+    expect(screen.getByText(/^CPU instructions: 100 instructions at aaaaaaa, 120 instructions at bbbbbbb/)).toBeInTheDocument();
+    // The last function in the total cannot be left out.
+    expect(within(group).getByRole('checkbox', { name: 'Include mint in the total' })).toBeDisabled();
+
+    fireEvent.click(within(group).getByRole('button', { name: 'Include all' }));
+    expect(screen.getByText(/^CPU instructions: 400 instructions at aaaaaaa, 420 instructions at bbbbbbb/)).toBeInTheDocument();
+  });
+});
