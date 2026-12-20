@@ -185,7 +185,7 @@ function stabilityText(stability: FunctionStability): string {
   return parts.join(' · ');
 }
 
-function MetricCell({ row, metric, format, mode }: { row: FunctionRow; metric: MetricKey; format: (value: number) => ShownNumber; mode: ChangeMode }) {
+function MetricValue({ row, metric, format, mode }: { row: FunctionRow; metric: MetricKey; format: (value: number) => ShownNumber; mode: ChangeMode }) {
   const value = row.values[metric];
   const measured = { delta: row.change[metric], pct: row.changePct[metric], base: row.base[metric] };
   const change = formatMetricChange(metric, measured, mode);
@@ -257,9 +257,10 @@ interface SummaryCardProps {
   formats: ColumnFormats;
   memoryFormat: (value: number) => ShownNumber;
   mode: ChangeMode;
+  repo: GithubRepo | null;
 }
 
-function SummaryCard({ summary: { name, latest, inLatestSnapshot, recent }, onSelect, trendMetric, trendLabel, showMemory, formats, memoryFormat, mode }: SummaryCardProps) {
+function SummaryCard({ summary: { name, latest, inLatestSnapshot, recent, stability }, onSelect, trendMetric, trendLabel, showMemory, formats, memoryFormat, mode, repo }: SummaryCardProps) {
   return (
     <li className="border border-[#00ff9d]/20 bg-black/30">
       <article className="p-4">
@@ -276,7 +277,7 @@ function SummaryCard({ summary: { name, latest, inLatestSnapshot, recent }, onSe
         </h4>
         <dl className="mt-2">
           <CardField label="Measured at">
-            <span className="text-[#00ff9d]/70">{formatCommit(latest.commit)}</span>
+            <span className="text-[#00ff9d]/70"><CommitCell commit={latest.commit} commitSha={latest.commitSha} repo={repo} /></span>
             {!inLatestSnapshot && <span className="ml-2 text-[#ff0080] uppercase">{NOT_IN_LATEST}</span>}
           </CardField>
           {trendMetric && (
@@ -284,6 +285,9 @@ function SummaryCard({ summary: { name, latest, inLatestSnapshot, recent }, onSe
               <TrendLine values={recent.map(r => r.values[trendMetric])} label={trendLabel} />
             </CardField>
           )}
+          <CardField label="Cost stability" help={STABILITY_HELP}>
+            <span className="text-[#00ff9d]/70">{stabilityText(stability)}</span>
+          </CardField>
           {latest.present ? (
             <>
               {COLUMNS.map(c => (
@@ -354,6 +358,7 @@ function SummaryTable({
             formats={formats}
             memoryFormat={memoryFormat}
             mode={mode}
+            repo={repo}
           />
         ))}
       </ul>
@@ -559,7 +564,7 @@ interface HistoryRowProps {
 }
 
 // The card version of HistoryRow, with every value labelled.
-const HistoryCard = memo(function HistoryCard({ row, index, highlighted, pinned, formats, memoryFormat, onOpen, note, mode }: HistoryRowProps) {
+const HistoryCard = memo(function HistoryCard({ row, index, highlighted, pinned, formats, memoryFormat, repo, onOpen, note, mode }: HistoryRowProps) {
   return (
     <li
       aria-current={pinned ? 'true' : undefined}
@@ -578,6 +583,11 @@ const HistoryCard = memo(function HistoryCard({ row, index, highlighted, pinned,
           </button>
         </h4>
         <dl className="mt-2">
+          {repo && row.commitSha !== '' && (
+            <CardField label="Commit page">
+              <CommitCell commit={row.commit} commitSha={row.commitSha} repo={repo} />
+            </CardField>
+          )}
           <CardField label="Generated">
             <span className="text-[#00ff9d]/70"><Time value={row.generatedAt} /></span>
           </CardField>
@@ -705,6 +715,7 @@ function FunctionHistoryTableView({ name, rows, onBack, context, repo, highlight
                 pinned={index === pinnedIndex}
                 formats={formats}
                 memoryFormat={showMemory ? memoryFormat : null}
+                repo={repo}
                 onOpen={onOpen}
                 mode={mode}
                 note={commitNotes?.[row.commit] ?? ''}

@@ -60,7 +60,7 @@ If it fails:
 
 ## Accessibility checks
 
-`tests/browser/run.mjs` (`npm run test:browser`, after `npm run build`) opens the built site in headless Chromium: sample data, a loaded history served from this machine, an error, choosing a function and typing quickly into the address field. Any console error fails it. On failure, a picture, a trace and the messages stay in `browser-test-results/`; CI uploads them. It needs Chromium for `playwright-core`: `npx playwright-core install chromium`.
+`tests/browser/run.mjs` (`npm run test:browser`, after `npm run build`) opens the built site in headless Chromium: sample data, a loaded history answered by the browser test itself (no outside host), an error, choosing a function and typing quickly into the address field. Any console error fails it. On failure, a picture, a trace and the messages stay in `browser-test-results/`; CI uploads them. It needs Chromium for `playwright-core`: `npx playwright-core install chromium`.
 
 `src/accessibility.test.tsx` runs [axe-core](https://github.com/dequelabs/axe-core) on six screens: sample data, a loaded source, one function's history, an error, a rate limit and an empty history. The charts are drawn at a fixed size, so their SVG is checked too. It runs with `npm test`, so CI fails on any new problem.
 

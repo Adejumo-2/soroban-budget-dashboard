@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { clearGithubCache, fetchSnapshotHistory, githubFetchInfo, githubRepoFromUrl, maxAgeSeconds, parseHistory, rateLimitFrom, RateLimitError } from './api';
+import { historyOrderInfo } from './snapshotOrder';
 
 // Stands in for the network on github:// reads; a response body can be read only once, so each
 // call gets a new Response.

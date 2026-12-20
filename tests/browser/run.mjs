@@ -7,7 +7,6 @@
 //
 // Needs Chromium for playwright-core: npx playwright-core install chromium
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,7 +25,7 @@ if (!existsSync(join(ROOT, 'dist/index.html'))) {
 rmSync(RESULTS, { recursive: true, force: true });
 mkdirSync(RESULTS, { recursive: true });
 
-// A real history from core's testdata, served from this machine. No outside host is contacted.
+// A real history from core's testdata. No outside host is contacted.
 function testSnapshot(name) {
   return JSON.parse(readFileSync(join(ROOT, 'src/testdata', name), 'utf8'));
 }
@@ -34,25 +33,15 @@ const HISTORY = JSON.stringify({
   snapshots: [testSnapshot('counter_snapshot_v1.json'), testSnapshot('counter_snapshot_v2.json')],
 });
 
-const historyServer = createServer((request, response) => {
-  const path = new URL(request.url ?? '/', 'http://127.0.0.1').pathname;
-  const headers = { 'access-control-allow-origin': '*', 'cache-control': 'no-store' };
-  if (path === '/history.json') {
-    response.writeHead(200, { ...headers, 'content-type': 'application/json' });
-    response.end(HISTORY);
-    return;
-  }
-  if (path === '/not-json.json') {
-    // A 200 answer that is not JSON shows the page's error state without a browser network error.
-    response.writeHead(200, { ...headers, 'content-type': 'text/html' });
-    response.end('<html>not a history</html>');
-    return;
-  }
-  response.writeHead(404, { ...headers, 'content-type': 'text/plain' });
-  response.end('Not found');
-});
-await new Promise(resolveListen => historyServer.listen(0, '127.0.0.1', resolveListen));
-const historyBase = `http://127.0.0.1:${historyServer.address().port}`;
+// The histories are answered by the browser's request routing (see runScenario) at an https
+// address on the reserved .test domain, so the page loads them under the site's real Content
+// Security Policy (connect-src 'self' https:), as it would load a published history.
+const historyBase = 'https://histories.test';
+const HISTORY_RESPONSES = {
+  '/history.json': { contentType: 'application/json', body: HISTORY },
+  // A 200 answer that is not JSON shows the page's error state without a browser network error.
+  '/not-json.json': { contentType: 'text/html', body: '<html>not a history</html>' },
+};
 
 const previewServer = await preview({
   root: ROOT,
@@ -156,6 +145,12 @@ async function runScenario(browser, scenario) {
   await context.route('**/*', route => {
     const url = new URL(route.request().url());
     if (url.hostname === '127.0.0.1' || url.hostname === 'localhost') return route.continue();
+    if (url.origin === historyBase) {
+      const answer = HISTORY_RESPONSES[url.pathname];
+      const headers = { 'access-control-allow-origin': '*', 'cache-control': 'no-store' };
+      if (!answer) return route.fulfill({ status: 404, contentType: 'text/plain', headers, body: 'Not found' });
+      return route.fulfill({ status: 200, contentType: answer.contentType, headers, body: answer.body });
+    }
     const stylesheet = route.request().resourceType() === 'stylesheet';
     return route.fulfill({ status: 200, contentType: stylesheet ? 'text/css' : 'text/plain', body: '' });
   });
@@ -200,7 +195,6 @@ try {
   }
 } finally {
   await browser.close();
-  await new Promise(resolveClose => historyServer.close(resolveClose));
   await new Promise(resolveClose => previewServer.httpServer.close(resolveClose));
 }
 

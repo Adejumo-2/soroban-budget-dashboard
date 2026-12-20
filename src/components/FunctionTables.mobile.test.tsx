@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FunctionHistoryTable, FunctionsTable } from './FunctionTables';
 import { functionHistory, functionSummaries } from '../metrics';
 import type { FunctionRow, FunctionSummary } from '../metrics';
-import type { Snapshot, SnapshotFunction } from '../api';
+import type { GithubRepo, Snapshot, SnapshotFunction } from '../api';
 import { NumberSettingsContext } from '../numberContext';
 import type { NumberSettings } from '../numbers';
 import { formatChange } from '../changeFormat';
@@ -65,7 +65,7 @@ const HISTORY: Snapshot[] = [
 
 const SUMMARIES = functionSummaries(HISTORY);
 
-function renderFunctions(summaries: FunctionSummary[] = SUMMARIES) {
+function renderFunctions(summaries: FunctionSummary[] = SUMMARIES, repo: GithubRepo | null = null) {
   const onSelect = vi.fn();
   render(
     <NumberSettingsContext.Provider value={SETTINGS}>
@@ -73,6 +73,7 @@ function renderFunctions(summaries: FunctionSummary[] = SUMMARIES) {
         summaries={summaries}
         onSelect={onSelect}
         sourceKey="test"
+        repo={repo}
         context={CONTEXT}
         showMemory
         mode="percent"
@@ -82,7 +83,7 @@ function renderFunctions(summaries: FunctionSummary[] = SUMMARIES) {
   return { onSelect };
 }
 
-function renderHistory(rows: FunctionRow[], overrides: { pinnedIndex?: number | null; highlightedIndex?: number | null } = {}) {
+function renderHistory(rows: FunctionRow[], overrides: { pinnedIndex?: number | null; highlightedIndex?: number | null; repo?: GithubRepo | null } = {}) {
   const onOpen = vi.fn();
   const onBack = vi.fn();
   render(
@@ -92,6 +93,7 @@ function renderHistory(rows: FunctionRow[], overrides: { pinnedIndex?: number | 
         rows={rows}
         onBack={onBack}
         context={CONTEXT}
+        repo={overrides.repo ?? null}
         highlightedIndex={overrides.highlightedIndex ?? null}
         pinnedIndex={overrides.pinnedIndex ?? null}
         onOpen={onOpen}
@@ -178,6 +180,27 @@ describe('FunctionsTable on a small screen', () => {
     renderFunctions();
     expect(screen.getByRole('table')).toBeInTheDocument();
     expect(screen.queryByRole('list', { name: 'All functions' })).not.toBeInTheDocument();
+  });
+});
+
+describe('cards with a GitHub source', () => {
+  const repo = { owner: 'acme', repo: 'vault' };
+
+  it('link the commit and show the cost stability, as the table does', () => {
+    fakeMatchMedia(true);
+    renderFunctions(SUMMARIES, repo);
+    const mint = within(screen.getByRole('list', { name: 'All functions' })).getAllByRole('listitem')[0];
+    expect(within(mint).getByRole('link', { name: /bbbbbbb/ })).toHaveAttribute('href', 'https://github.com/acme/vault/commit/bbbbbbb');
+    expect(mint).toHaveTextContent('Cost stability');
+    expect(mint).toHaveTextContent('Too few measurements (2 of 3 needed)');
+  });
+
+  it('link each snapshot card to its commit page', () => {
+    fakeMatchMedia(true);
+    renderHistory(functionHistory(HISTORY, 'mint'), { repo });
+    const cards = within(screen.getByRole('list', { name: 'Snapshots' })).getAllByRole('listitem');
+    expect(within(cards[0]).getByRole('link', { name: /bbbbbbb/ })).toHaveAttribute('href', 'https://github.com/acme/vault/commit/bbbbbbb');
+    expect(within(cards[1]).getByRole('link', { name: /aaaaaaa/ })).toHaveAttribute('href', 'https://github.com/acme/vault/commit/aaaaaaa');
   });
 });
 
