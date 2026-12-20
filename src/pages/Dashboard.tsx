@@ -20,6 +20,7 @@ import TopMovers from '../components/TopMovers';
 import FunctionChanges from '../components/FunctionChanges';
 import ReleaseSummary from '../components/ReleaseSummary';
 import SingleSnapshotGuide from '../components/SingleSnapshotGuide';
+import DataDetails from '../components/DataDetails';
 import { NumberControls } from '../components/Num';
 import { NumberSettingsContext } from '../numberContext';
 import { loadNumberSettings, saveNumberSettings } from '../numbers';
@@ -96,10 +97,12 @@ interface HistoryViewProps {
   // The network whose snapshots are shown; null is the newest snapshot's network.
   selectedNetwork: string | null;
   onSelectNetwork: (network: string) => void;
+  // The data source as entered ('' is the sample data), for the data details panel.
+  source: string;
 }
 
 // The loaded history, which has at least one snapshot.
-function HistoryView({ history, fetchInfo, isSample, selection: requestedSelection, onSelectionChange, range, onRangeChange, relative, onRelativeChange, axisModes, onAxisModesChange, sourceKey, selectedNetwork, onSelectNetwork }: HistoryViewProps) {
+function HistoryView({ history, fetchInfo, isSample, selection: requestedSelection, onSelectionChange, range, onRangeChange, relative, onRelativeChange, axisModes, onAxisModesChange, sourceKey, selectedNetwork, onSelectNetwork, source }: HistoryViewProps) {
   // Only recorded networks are offered: a snapshot without one (written before core recorded it)
   // does not split the history, and with two or more networks it is hidden, since it cannot be placed.
   const recorded = useMemo(() => history.snapshots.filter(s => s.network), [history.snapshots]);
@@ -273,6 +276,7 @@ function HistoryView({ history, fetchInfo, isSample, selection: requestedSelecti
         </p>
       )}
 
+      <DataDetails source={source} history={history} />
       <NumberControls settings={numberSettings} onChange={changeNumberSettings} />
 
       <TelemetryGuide />
@@ -601,6 +605,7 @@ function Dashboard() {
           selection={selection}
           onSelectionChange={setSelection}
           sourceKey={source || 'sample-data'}
+          source={source}
           range={range}
           onRangeChange={setRange}
           relative={relative}
