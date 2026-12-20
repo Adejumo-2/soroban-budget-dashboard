@@ -266,6 +266,39 @@ export function summarizeNetworks(snapshots: Snapshot[]): NetworkSummary[] {
 
 // One row per function in the history: its latest measurement, and whether the latest
 // snapshot still contains it. Functions in the latest snapshot come first, in its order.
+// One cell of the heat map: a function in one snapshot.
+// absent: the snapshot does not contain the function. unknown: it does, but the value is not
+// known (the name is repeated, or core did not record it). first: the value is known but there is
+// no earlier known, non-zero value to compare it with. change: changePct is known (0 is no change).
+export type HeatCellKind = 'absent' | 'unknown' | 'first' | 'change';
+
+export interface HeatCell {
+  kind: HeatCellKind;
+  value: number | null;
+  changePct: number | null;
+}
+
+export interface HeatRow {
+  name: string;
+  cells: HeatCell[];
+}
+
+// One row per function, one cell per snapshot, for one metric. Changes come from functionHistory,
+// so each is measured from the function's previous measurement, across snapshots without it.
+export function heatMapRows(snapshots: Snapshot[], names: string[], key: MetricKey): HeatRow[] {
+  return names.map(name => ({
+    name,
+    cells: functionHistory(snapshots, name).map((row): HeatCell => {
+      const value = row.values[key];
+      const changePct = row.changePct[key];
+      if (!row.present && !row.repeated) return { kind: 'absent', value: null, changePct: null };
+      if (value === null) return { kind: 'unknown', value: null, changePct: null };
+      if (changePct === null) return { kind: 'first', value, changePct: null };
+      return { kind: 'change', value, changePct };
+    }),
+  }));
+}
+
 // How many of a function's measurements the Functions table's trend line shows.
 export const TREND_WINDOW = 20;
 
