@@ -67,7 +67,7 @@ function SourceForm({ onApply, recentSources, onRemoveRecent, onClearRecent, ref
         <input
           id="data-source-url"
           type="text"
-          placeholder="DATASOURCE_URL"
+          placeholder="Data source URL"
           aria-label="Data source URL"
           role="combobox"
           aria-expanded={recentListOpen}
