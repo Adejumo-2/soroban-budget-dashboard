@@ -38,7 +38,9 @@ Each feature in a paragraph; the exact rules are in the [dashboard docs](https:/
 
 **Recent sources.** The last 5 sources that loaded are kept in this browser's `localStorage` and offered when the URL box has focus. Addresses with a user name, password or token-like query are never stored. Sources can be removed one by one or all at once.
 
-**Status cards.** The latest commit, the number of tracked functions, and a regression state that flags any function whose CPU grew by more than 10% between the last two snapshots.
+**Status cards.** The latest commit, the number of tracked functions, and a regression state that checks all five metrics between the last two snapshots for a rise of more than 10%, or any rise from 0 (core's default rule), and says how many functions and which metrics rose. With one snapshot it says it needs two.
+
+**Networks.** When a history holds snapshots from more than one network, a selector picks one (the newest snapshot's network at first), says how many snapshots it hides, and every card, alert, chart and table follows it. A snapshot with no recorded network is not a network of its own: it is shown when the history has one network and hidden when it has more.
 
 **Trend alerts.** Slow growth that the single-commit card misses, for functions in the latest snapshot: a function projected to reach 80% of a network cap within 10 commits, and a metric that rose in each of the last 3 measurements by 10% or more in total. Each alert shows its numbers and opens the function's history.
 
@@ -57,7 +59,7 @@ Each feature in a paragraph; the exact rules are in the [dashboard docs](https:/
 - **Public repositories only.** The dashboard has no token, so it cannot read private repositories, and `github://` sources share GitHub's limit of 60 unauthenticated requests per hour per IP address.
 - **Needs the Action's history.** Charts over time need the Action's `history-branch` input (since `v0.2.0`), which keeps the last 200 snapshots.
 - **Caching.** A `github://` history is reused for as long as GitHub says it is fresh (60 s on the Contents API); the page says when it was fetched. An `https://` source is left to the browser's cache: raw.githubusercontent.com may show the same copy for up to 5 minutes. The refresh button reloads even when the URL is unchanged.
-- **Fixed thresholds.** The 10% regression check (CPU only), and the alerts' 80% and 10%, match core's defaults; the dashboard does not read your own flags.
+- **Fixed thresholds.** The 10% regression check, and the alerts' 80% and 10%, match core's defaults; the dashboard does not read your own flags.
 - **Cap alerts** need 5 measurements with a cap figure (snapshots made before core read network caps have none), and cannot say which metric is closing in on its cap.
 
 ## Development

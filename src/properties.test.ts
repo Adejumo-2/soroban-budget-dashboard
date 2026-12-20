@@ -12,7 +12,7 @@ import {
   functionHistory,
   functionKey,
   functionSummaries,
-  hasCpuRegression,
+  detectRegressions,
   METRIC_KEYS,
   metricValue,
   stackedSeries,
@@ -205,19 +205,37 @@ describe('functionSummaries on random histories', () => {
   });
 });
 
-describe('hasCpuRegression on random histories', () => {
+describe('detectRegressions on random histories', () => {
+  // Core's default rule (#212): a rise of more than 10%, or any rise from 0.
+  const rose = (before: number, now: number) => (before > 0 ? ((now - before) / before) * 100 > 10 : now > 0);
+
   it('depends only on the last two snapshots and on functions measured once in both', async () => {
     await fc.assert(
       fc.property(history, snapshots => {
-        const want =
-          snapshots.length >= 2 &&
-          NAMES.some(n => {
-            const now = knownValue(snapshots[snapshots.length - 1], n, 'cpu_instructions');
-            const before = knownValue(snapshots[snapshots.length - 2], n, 'cpu_instructions');
-            return now !== null && before !== null && now > before * 1.1;
-          });
-        expect(hasCpuRegression(snapshots)).toBe(want);
-        expect(hasCpuRegression(snapshots.slice(-2))).toBe(want);
+        const affected = new Set<MetricKey>();
+        let functions = 0;
+        if (snapshots.length >= 2) {
+          for (const n of NAMES) {
+            let regressed = false;
+            for (const key of METRIC_KEYS) {
+              const now = knownValue(snapshots[snapshots.length - 1], n, key);
+              const before = knownValue(snapshots[snapshots.length - 2], n, key);
+              if (now !== null && before !== null && rose(before, now)) {
+                regressed = true;
+                affected.add(key);
+              }
+            }
+            if (regressed) functions += 1;
+          }
+        }
+        const want = {
+          hasRegression: functions > 0,
+          affectedFunctions: functions,
+          affectedMetrics: METRIC_KEYS.filter(key => affected.has(key)),
+          comparable: snapshots.length >= 2,
+        };
+        expect(detectRegressions(snapshots)).toEqual(want);
+        expect(detectRegressions(snapshots.slice(-2))).toEqual(snapshots.length >= 2 ? want : { ...want, comparable: false });
       }),
       RUNS,
     );
