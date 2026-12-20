@@ -1,3 +1,6 @@
+import { isSafeToStore } from './recentSources';
+import { SAMPLE_SOURCE } from './mutedAlerts';
+
 // The reader's own notes on commits. They live in this browser's localStorage, one set per data
 // source, and can be exported to a file and imported again. They are plain text: the page shows
 // them as text, never as HTML.
@@ -36,7 +39,14 @@ function clean(value: unknown): { notes: CommitNotes; skipped: number } {
   return { notes, skipped: skipped + Math.max(0, entries.length - MAX_IMPORTED) };
 }
 
+// Notes are kept under the source's address, so an address with a user name, password or token is
+// never written to storage, as with recent sources and muted alerts; its notes last until the page closes.
+export function canStoreNotes(sourceKey: string): boolean {
+  return sourceKey === SAMPLE_SOURCE || isSafeToStore(sourceKey);
+}
+
 export function loadNotes(sourceKey: string): CommitNotes {
+  if (!canStoreNotes(sourceKey)) return {};
   try {
     const stored = window.localStorage.getItem(notesStorageKey(sourceKey));
     return stored ? clean(JSON.parse(stored)).notes : {};
@@ -45,8 +55,10 @@ export function loadNotes(sourceKey: string): CommitNotes {
   }
 }
 
-// false when the browser did not allow saving; the notes then last until the page is closed.
+// false when the notes were not saved (the browser did not allow it, or the address cannot be
+// stored); the notes then last until the page is closed.
 export function saveNotes(sourceKey: string, notes: CommitNotes): boolean {
+  if (!canStoreNotes(sourceKey)) return false;
   try {
     if (Object.keys(notes).length === 0) window.localStorage.removeItem(notesStorageKey(sourceKey));
     else window.localStorage.setItem(notesStorageKey(sourceKey), JSON.stringify(notes));

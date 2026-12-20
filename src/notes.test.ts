@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { exportNotes, loadNotes, notesStorageKey, NOTE_MAX_LENGTH, parseImportedNotes, saveNotes, shortCommit } from './notes';
+import { canStoreNotes, exportNotes, loadNotes, notesStorageKey, NOTE_MAX_LENGTH, parseImportedNotes, saveNotes, shortCommit } from './notes';
+
+
+// Two data sources; an address without a token, so its notes can be stored.
+const A = 'https://example.com/a.json';
+const B = 'https://example.com/b.json';
 
 describe('commit notes storage', () => {
   it('names a commit by its first seven characters', () => {
@@ -9,26 +14,26 @@ describe('commit notes storage', () => {
 
   it('keeps the notes of each source apart', () => {
     window.localStorage.clear();
-    expect(saveNotes('a', { abc1234: 'x' })).toBe(true);
-    expect(loadNotes('a')).toEqual({ abc1234: 'x' });
-    expect(loadNotes('b')).toEqual({});
+    expect(saveNotes(A, { abc1234: 'x' })).toBe(true);
+    expect(loadNotes(A)).toEqual({ abc1234: 'x' });
+    expect(loadNotes(B)).toEqual({});
     expect(notesStorageKey('https://x/y?z=1')).toContain(encodeURIComponent('https://x/y?z=1'));
   });
 
   it('removes the entry when the last note goes', () => {
     window.localStorage.clear();
-    saveNotes('a', { abc1234: 'x' });
-    saveNotes('a', {});
-    expect(window.localStorage.getItem(notesStorageKey('a'))).toBeNull();
+    saveNotes(A, { abc1234: 'x' });
+    saveNotes(A, {});
+    expect(window.localStorage.getItem(notesStorageKey(A))).toBeNull();
   });
 
   it('ignores damaged stored data', () => {
-    window.localStorage.setItem(notesStorageKey('a'), '{not json');
-    expect(loadNotes('a')).toEqual({});
-    window.localStorage.setItem(notesStorageKey('a'), JSON.stringify(['x']));
-    expect(loadNotes('a')).toEqual({});
-    window.localStorage.setItem(notesStorageKey('a'), JSON.stringify({ abc1234: 5, def5678: 'ok' }));
-    expect(loadNotes('a')).toEqual({ def5678: 'ok' });
+    window.localStorage.setItem(notesStorageKey(A), '{not json');
+    expect(loadNotes(A)).toEqual({});
+    window.localStorage.setItem(notesStorageKey(A), JSON.stringify(['x']));
+    expect(loadNotes(A)).toEqual({});
+    window.localStorage.setItem(notesStorageKey(A), JSON.stringify({ abc1234: 5, def5678: 'ok' }));
+    expect(loadNotes(A)).toEqual({ def5678: 'ok' });
   });
 
   it('exports the notes only', () => {
@@ -52,5 +57,18 @@ describe('commit notes storage', () => {
 
   it('accepts an empty notes object', () => {
     expect(parseImportedNotes(JSON.stringify({ format: 'commit-notes', version: 1, notes: {} }))).toEqual({ ok: true, notes: {}, skipped: 0 });
+  });
+});
+
+describe('notes for an address that cannot be stored', () => {
+  const tokenSource = 'https://raw.githubusercontent.com/o/r/main/history.json?token=GHSAT0SECRET';
+
+  it('never writes the address of a source with a token to storage', () => {
+    expect(canStoreNotes('sample-data')).toBe(true);
+    expect(canStoreNotes('https://raw.githubusercontent.com/o/r/main/history.json')).toBe(true);
+    expect(canStoreNotes(tokenSource)).toBe(false);
+    expect(saveNotes(tokenSource, { abc1234: 'kept in memory only' })).toBe(false);
+    expect(Object.keys(window.localStorage).some(key => key.includes('GHSAT0SECRET'))).toBe(false);
+    expect(loadNotes(tokenSource)).toEqual({});
   });
 });

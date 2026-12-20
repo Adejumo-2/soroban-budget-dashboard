@@ -115,7 +115,7 @@ function CommitNotes({ commits, notes, saved, onSetNote, onImport }: CommitNotes
       <p role="status" className="mt-3 text-[10px] text-[#00ff9d]/70 uppercase min-h-4">{message}</p>
       {!saved && (
         <p role="alert" className="mt-1 text-[10px] text-[#ff0080] uppercase">
-          This browser did not allow saving. The notes last until you close the page; export them to keep them.
+          These notes are not saved: this browser did not allow it, or the data source address holds a token or password. They last until you close the page; export them to keep them.
         </p>
       )}
 
