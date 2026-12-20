@@ -7,6 +7,9 @@
 .github/screenshots/function-history.png
 .github/screenshots/functions-table.png
 .github/screenshots/history-range.png
+.github/screenshots/mobile-cards-320.png
+.github/screenshots/mobile-cards-390.png
+.github/screenshots/mobile-cards-768.png
 .github/screenshots/overview.png
 .github/screenshots/percent-change.png
 .github/screenshots/top-movers.png

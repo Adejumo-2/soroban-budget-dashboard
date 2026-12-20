@@ -1,4 +1,5 @@
-import { memo, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import type { ReactNode } from 'react';
 import { ArrowLeft, ChevronLeft, ChevronRight, ListTree, History, X } from 'lucide-react';
 import { groupFunctionSummaries, TREND_WINDOW } from '../metrics';
 import TrendLine from './TrendLine';
@@ -19,8 +20,36 @@ import { formatChange as formatMetricChange, isSmallBase } from '../changeFormat
 import type { ChangeMode } from '../changeFormat';
 import HelpTip from './HelpTip';
 import { helpFor } from '../metricHelp';
+import type { MetricHelp } from '../metricHelp';
 
 const COLUMNS = METRIC_COLUMNS;
+
+// Below this width each table row becomes a card, so a reader on a phone reads labelled values
+// down the page instead of scrolling sideways. Matches Tailwind's `sm` breakpoint (40rem).
+const SMALL_SCREEN_QUERY = '(max-width: 639px)';
+
+function smallScreenQuery(): MediaQueryList | null {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia(SMALL_SCREEN_QUERY)
+    : null;
+}
+
+function subscribeSmallScreen(onChange: () => void): () => void {
+  const query = smallScreenQuery();
+  if (!query) return () => {};
+  query.addEventListener('change', onChange);
+  return () => query.removeEventListener('change', onChange);
+}
+
+function isSmallScreen(): boolean {
+  return smallScreenQuery()?.matches ?? false;
+}
+
+// One layout is in the DOM at a time: cards on a phone, the table everywhere else. Nothing is
+// hidden with CSS, so a screen reader gets one structure, not two copies of the same values.
+function useSmallScreen(): boolean {
+  return useSyncExternalStore(subscribeSmallScreen, isSmallScreen, () => false);
+}
 
 const GROUPING_OPTIONS: { value: '' | FunctionGroupSeparator; label: string }[] = [
   { value: '', label: 'Off' },
@@ -100,14 +129,15 @@ function readStoredGrouping(sourceKey: string): '' | FunctionGroupSeparator {
 const th = 'px-4 py-3 text-left text-[10px] font-bold uppercase tracking-widest text-[#00ff9d]/70 whitespace-nowrap';
 const td = 'px-4 py-3 text-xs whitespace-nowrap';
 
-function MetricCell({ row, metric, format, mode }: { row: FunctionRow; metric: MetricKey; format: (value: number) => ShownNumber; mode: ChangeMode }) {
+// The value and its change, shared by the table cell and the card, so the two cannot differ.
+function MetricValue({ row, metric, format, mode }: { row: FunctionRow; metric: MetricKey; format: (value: number) => ShownNumber; mode: ChangeMode }) {
   const value = row.values[metric];
   const measured = { delta: row.change[metric], pct: row.changePct[metric], base: row.base[metric] };
   const change = formatMetricChange(metric, measured, mode);
   const up = (measured.delta ?? 0) > 0;
   const small = isSmallBase({ ...measured, metric });
   return (
-    <td className={`${td} text-right tabular-nums ${value === null ? 'text-[#00ff9d]/40' : 'text-white'}`}>
+    <span className={`tabular-nums ${value === null ? 'text-[#00ff9d]/40' : 'text-white'}`}>
       {value === null ? 'not reported' : <Num shown={format(value)} />}
       {change && (
         // The sign carries the direction; color only repeats it.
@@ -116,6 +146,14 @@ function MetricCell({ row, metric, format, mode }: { row: FunctionRow; metric: M
           {small && <span className="ml-1 text-[10px] uppercase" title="A large percentage of a very small value">small base</span>}
         </span>
       )}
+    </span>
+  );
+}
+
+function MetricCell({ row, metric, format, mode }: { row: FunctionRow; metric: MetricKey; format: (value: number) => ShownNumber; mode: ChangeMode }) {
+  return (
+    <td className={`${td} text-right`}>
+      <MetricValue row={row} metric={metric} format={format} mode={mode} />
     </td>
   );
 }
@@ -124,14 +162,97 @@ function MetricCell({ row, metric, format, mode }: { row: FunctionRow; metric: M
 const trendCell = 'hidden sm:table-cell';
 
 // Memory, only when the history has a usable value (see usableMemory in metrics.ts).
-function MemoryCell({ row, format }: { row: FunctionRow; format: (value: number) => ShownNumber }) {
+function MemoryValue({ row, format }: { row: FunctionRow; format: (value: number) => ShownNumber }) {
   const change = formatChange(row.memoryChangePct);
   const up = (row.memoryChangePct ?? 0) > 0;
   return (
-    <td className={`${td} text-right tabular-nums ${row.memory === null ? 'text-[#00ff9d]/40' : 'text-white'}`}>
+    <span className={`tabular-nums ${row.memory === null ? 'text-[#00ff9d]/40' : 'text-white'}`}>
       {row.memory === null ? 'not reported' : <Num shown={format(row.memory)} />}
       {change && <span className={`ml-2 ${up ? 'text-[#ff0080]' : 'text-[#00ff9d]/60'}`}>{change}</span>}
+    </span>
+  );
+}
+
+function MemoryCell({ row, format }: { row: FunctionRow; format: (value: number) => ShownNumber }) {
+  return (
+    <td className={`${td} text-right`}>
+      <MemoryValue row={row} format={format} />
     </td>
+  );
+}
+
+// One labelled value in a card: the same text the table puts under the column heading.
+function CardField({ label, help, children }: { label: string; help?: MetricHelp; children: ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 py-1.5 border-b border-[#00ff9d]/10 last:border-b-0">
+      <dt className="text-[10px] font-bold uppercase tracking-widest text-[#00ff9d]/70">
+        {label}{help && <HelpTip help={help} />}
+      </dt>
+      <dd className="min-w-0 break-words text-right text-xs">{children}</dd>
+    </div>
+  );
+}
+
+interface SummaryCardProps {
+  summary: FunctionSummary;
+  onSelect: (name: string) => void;
+  trendMetric: MetricKey | null;
+  trendLabel: string;
+  showMemory: boolean;
+  formats: ColumnFormats;
+  memoryFormat: (value: number) => ShownNumber;
+  mode: ChangeMode;
+}
+
+function SummaryCard({ summary: { name, latest, inLatestSnapshot, recent }, onSelect, trendMetric, trendLabel, showMemory, formats, memoryFormat, mode }: SummaryCardProps) {
+  return (
+    <li className="border border-[#00ff9d]/20 bg-black/30">
+      <article className="p-4">
+        <h4 className="text-xs">
+          <button
+            type="button"
+            onClick={() => onSelect(name)}
+            className="flex items-center gap-1 text-[#00ff9d] font-bold hover:underline"
+            aria-label={`Show history of ${name}`}
+          >
+            {name}
+            <ChevronRight className="w-3 h-3" />
+          </button>
+        </h4>
+        <dl className="mt-2">
+          <CardField label="Measured at">
+            <span className="text-[#00ff9d]/70">{formatCommit(latest.commit)}</span>
+            {!inLatestSnapshot && <span className="ml-2 text-[#ff0080] uppercase">{NOT_IN_LATEST}</span>}
+          </CardField>
+          {trendMetric && (
+            <CardField label={`Trend, last ${TREND_WINDOW}`}>
+              <TrendLine values={recent.map(r => r.values[trendMetric])} label={trendLabel} />
+            </CardField>
+          )}
+          {latest.present ? (
+            <>
+              {COLUMNS.map(c => (
+                <CardField key={c.key} label={c.label} help={helpFor(c.label)}>
+                  <MetricValue row={latest} metric={c.key} format={formats[c.key]} mode={mode} />
+                </CardField>
+              ))}
+              {showMemory && (
+                <CardField label="Memory bytes">
+                  <MemoryValue row={latest} format={memoryFormat} />
+                </CardField>
+              )}
+              <CardField label="Of network cap" help={helpFor('Of network cap')}>
+                <span className="tabular-nums text-[#00ff9d]/70">{formatCap(latest.pctOfNetworkCap)}</span>
+              </CardField>
+            </>
+          ) : (
+            <CardField label="Measurement">
+              <span className="text-[#ff0080] uppercase">{REPEATED_NOTE}</span>
+            </CardField>
+          )}
+        </dl>
+      </article>
+    </li>
   );
 }
 
@@ -157,12 +278,30 @@ function SummaryTable({
   const latestRows = useMemo(() => summaries.map(s => s.latest), [summaries]);
   const formats = useColumnFormats(latestRows);
   const memoryFormat = useMemoryFormat(latestRows);
+  const small = useSmallScreen();
   return (
     <>
     <div className="px-4 pt-2 pb-1">
       <TableCopy table={() => functionsTable(summaries, caption)} context={context} />
     </div>
-    <div className="overflow-x-auto">
+    {small ? (
+      <ul aria-label={caption} className="space-y-3 px-4 pb-4 font-mono">
+        {summaries.map(summary => (
+          <SummaryCard
+            key={summary.name}
+            summary={summary}
+            onSelect={onSelect}
+            trendMetric={trendMetric}
+            trendLabel={trendLabel}
+            showMemory={showMemory}
+            formats={formats}
+            memoryFormat={memoryFormat}
+            mode={mode}
+          />
+        ))}
+      </ul>
+    ) : (
+    <div className="relative overflow-x-auto">
       <table className="w-full border-collapse font-mono">
         <caption className="sr-only">{caption}</caption>
         <thead>
@@ -212,6 +351,7 @@ function SummaryTable({
         </tbody>
       </table>
     </div>
+    )}
     </>
   );
 }
@@ -353,6 +493,59 @@ interface HistoryRowProps {
   mode: ChangeMode;
 }
 
+// The card version of HistoryRow, with every value labelled.
+const HistoryCard = memo(function HistoryCard({ row, index, highlighted, pinned, formats, memoryFormat, onOpen, note, mode }: HistoryRowProps) {
+  return (
+    <li
+      aria-current={pinned ? 'true' : undefined}
+      className={`border border-[#00ff9d]/20 ${highlighted ? 'bg-[#00ff9d]/15 outline outline-1 outline-[#00ff9d]' : 'bg-black/30'}`}
+    >
+      <article className="p-4">
+        <h4 className="text-xs">
+          <button
+            type="button"
+            onClick={() => onOpen(index)}
+            className="flex items-center gap-1 text-[#00ff9d] font-bold hover:underline"
+            aria-label={`Open details of commit ${formatCommit(row.commit)}`}
+          >
+            {formatCommit(row.commit)}
+            <ChevronRight className="w-3 h-3" />
+          </button>
+        </h4>
+        <dl className="mt-2">
+          <CardField label="Generated">
+            <span className="text-[#00ff9d]/70"><Time value={row.generatedAt} /></span>
+          </CardField>
+          {row.present ? (
+            <>
+              {COLUMNS.map(c => (
+                <CardField key={c.key} label={c.label} help={helpFor(c.label)}>
+                  <MetricValue row={row} metric={c.key} format={formats[c.key]} mode={mode} />
+                </CardField>
+              ))}
+              {memoryFormat && (
+                <CardField label="Memory bytes">
+                  <MemoryValue row={row} format={memoryFormat} />
+                </CardField>
+              )}
+              <CardField label="Of network cap" help={helpFor('Of network cap')}>
+                <span className="tabular-nums text-[#00ff9d]/70">{formatCap(row.pctOfNetworkCap)}</span>
+              </CardField>
+            </>
+          ) : (
+            <CardField label="Measurement">
+              <span className="text-[#ff0080] uppercase">{row.repeated ? REPEATED_NOTE : NOT_IN_SNAPSHOT}</span>
+            </CardField>
+          )}
+          <CardField label="Your note">
+            <span className="whitespace-pre-wrap break-words text-[#00ff9d]/80">{note || 'No note'}</span>
+          </CardField>
+        </dl>
+      </article>
+    </li>
+  );
+});
+
 // Memoized, so moving the highlight re-renders only the row it leaves and the row it reaches.
 const HistoryRow = memo(function HistoryRow({ row, index, highlighted, pinned, formats, memoryFormat, onOpen, note, mode }: HistoryRowProps) {
   return (
@@ -409,6 +602,7 @@ function FunctionHistoryTableView({ name, rows, onBack, context, highlightedInde
   const newestFirst = [...rows].reverse();
   const formats = useColumnFormats(rows);
   const memoryFormat = useMemoryFormat(rows);
+  const small = useSmallScreen();
   return (
     <section className="p-6 bg-black/40 border-t border-[#00ff9d]/20" aria-label={`History of ${name}`}>
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
@@ -429,7 +623,28 @@ function FunctionHistoryTableView({ name, rows, onBack, context, highlightedInde
         <TableCopy table={() => historyTable(name, rows)} context={context} />
         <p className="text-[10px] text-[#00ff9d]/50 mt-1">Markdown and text start with one sentence summing up the history.</p>
       </div>
-      <div className="overflow-x-auto">
+      {small ? (
+        <ul aria-label="Snapshots" className="space-y-3 font-mono">
+          {newestFirst.map((row, i) => {
+            const index = rows.length - 1 - i;
+            return (
+              <HistoryCard
+                key={`${row.commit}-${i}`}
+                row={row}
+                index={index}
+                highlighted={index === highlightedIndex}
+                pinned={index === pinnedIndex}
+                formats={formats}
+                memoryFormat={showMemory ? memoryFormat : null}
+                onOpen={onOpen}
+                mode={mode}
+                note={commitNotes?.[row.commit] ?? ''}
+              />
+            );
+          })}
+        </ul>
+      ) : (
+      <div className="relative overflow-x-auto">
         <table className="w-full border-collapse font-mono">
           <thead>
             <tr className="border-b border-[#00ff9d]/20">
@@ -462,6 +677,7 @@ function FunctionHistoryTableView({ name, rows, onBack, context, highlightedInde
           </tbody>
         </table>
       </div>
+      )}
     </section>
   );
 }
@@ -524,7 +740,7 @@ export function SnapshotDetails({ detail, index, count, onMove, onClose }: Snaps
       {detail.functions.length === 0 ? (
         <p className="text-xs text-[#00ff9d]/60 uppercase">No functions recorded in this snapshot.</p>
       ) : (
-        <div className="overflow-x-auto">
+        <div className="relative overflow-x-auto">
           <table className="w-full border-collapse font-mono">
             <thead>
               <tr className="border-b border-[#00ff9d]/20">
