@@ -23,6 +23,7 @@ import TopMovers from '../components/TopMovers';
 import FunctionChanges from '../components/FunctionChanges';
 import ReleaseSummary from '../components/ReleaseSummary';
 import SingleSnapshotGuide from '../components/SingleSnapshotGuide';
+import PrintSummary from '../components/PrintSummary';
 import DataDetails from '../components/DataDetails';
 import { NumberControls } from '../components/Num';
 import { NumberSettingsContext } from '../numberContext';
@@ -283,6 +284,8 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
   return (
     <NumberSettingsContext.Provider value={numberSettings}>
     <div className="animate-in fade-in slide-in-from-bottom-4 duration-700 ease-out fill-mode-both" onCopy={copyExactNumbers}>
+      <PrintSummary source={source} latestSnapshot={snapshots[snapshots.length - 1]} />
+
       {invented && (
         <div role="note" aria-label={invented === 'sample' ? 'Sample data' : 'Generated data'} className="glass-panel p-6 mb-8 border border-[#ff0080] bg-[#ff0080]/5 flex items-start gap-4">
           <FlaskConical className="w-6 h-6 text-[#ff0080] shrink-0" />
@@ -426,7 +429,7 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
 
         {selectedFunction === 'all' && (
           <div className="px-6 py-4 border-b border-[#00ff9d]/20 flex flex-wrap items-center gap-3 text-xs">
-            <span className="text-[#00ff9d] font-bold uppercase tracking-widest">VIEW:</span>
+            <span data-print="hide" className="text-[#00ff9d] font-bold uppercase tracking-widest">VIEW:</span>
             <button type="button" aria-pressed={!byFunction} onClick={() => setByFunction(false)} className={`glass-button px-3 py-1 ${byFunction ? 'opacity-60' : ''}`}>Total</button>
             <button type="button" aria-pressed={byFunction} onClick={() => setByFunction(true)} className={`glass-button px-3 py-1 ${byFunction ? '' : 'opacity-60'}`}>By function</button>
             {byFunction && (
@@ -441,7 +444,7 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
           <p className="px-6 pt-6 text-[10px] text-[#00ff9d]/60 uppercase">The by-function view shows absolute values only.</p>
         ) : (
           <>
-            <div className="px-6 pt-6 flex flex-wrap items-center gap-3" role="group" aria-label="Chart values">
+            <div data-print="hide" className="px-6 pt-6 flex flex-wrap items-center gap-3" role="group" aria-label="Chart values">
               <span className="text-xs text-[#00ff9d] font-bold uppercase tracking-widest">VALUES:</span>
               {[{ value: false, label: 'Absolute' }, { value: true, label: '% change' }].map(option => (
                 <button

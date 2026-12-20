@@ -253,7 +253,7 @@ function FunctionsTableView({ summaries, onSelect, sourceKey, context, showMemor
           </p>
           <p className="text-[10px] text-[#00ff9d]/50 mt-1 max-w-3xl">{CAP_NOTE}</p>
         </div>
-        <div className="flex flex-col sm:flex-row gap-4 shrink-0">
+        <div data-print="hide" className="flex flex-col sm:flex-row gap-4 shrink-0">
         <div className="hidden sm:block">
           <label htmlFor="function-trend" className="block text-xs text-[#00ff9d] font-bold uppercase tracking-widest mb-1">
             Trend line
