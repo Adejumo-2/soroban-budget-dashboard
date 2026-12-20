@@ -5,6 +5,7 @@ import type { CapTrend, CreepTrend, Trend } from '../trends';
 import { METRIC_LABELS } from '../metrics';
 import { alertId, alertValue, canStoreMutes, loadMutes, muteStatus, saveMutes } from '../mutedAlerts';
 import type { MuteMode, Mutes } from '../mutedAlerts';
+import CapProjectionChart from './CapProjectionChart';
 
 const integer = new Intl.NumberFormat('en-US');
 const oneDecimal = (n: number) => String(Math.round(n * 10) / 10);
@@ -20,6 +21,7 @@ function CapLine({ trend }: { trend: CapTrend }) {
           : `projected to reach ${CAP_WARNING_PCT}% in about ${trend.commitsToWarning} commit${trend.commitsToWarning === 1 ? '' : 's'} (+${oneDecimal(trend.slope)} points per commit)`}
       </p>
       <p className="text-[#00ff9d]/50">Last {trend.recent.length}: {trend.recent.map(p => `${oneDecimal(p)}%`).join(', ')}</p>
+      <CapProjectionChart trend={trend} />
     </>
   );
 }
