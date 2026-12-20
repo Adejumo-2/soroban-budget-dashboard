@@ -25,6 +25,75 @@
 
 Until you enter a URL, the page shows built-in examples under a **Sample data** note. They are not measurements.
 
+## Make a history without GitHub Actions
+
+The dashboard reads any public JSON history. You can build one with [soroban-budget-core](https://github.com/BudgetGate/soroban-budget-core) and a short script from GitLab CI or a plain web server. The file is an object with a `snapshots` array, oldest first, and each entry is a snapshot from core.
+
+### Build the file with a script
+
+Install core (`v0.2.8` or later) from its [releases](https://github.com/BudgetGate/soroban-budget-core/releases). This script measures the fixture, then adds the snapshot to the history and keeps the last 200 snapshots:
+
+```sh
+#!/bin/sh
+# Run after each merge to your main branch.
+set -eu
+budget-core --fixture budget/fixture.json \
+  --rpc-url "$SOROBAN_RPC_URL" \
+  --commit-sha "${CI_COMMIT_SHA:-$(git rev-parse HEAD)}" \
+  --output-json new.json
+budget-core history append --history public/history.json new.json --limit 200
+```
+
+`budget-core history append` creates `history.json` on the first run, refuses to overwrite an invalid file, and writes it atomically. [Core's offline commands](https://budgetgate.github.io/docs/core/documentation#offline-commands-validate-merge-history-show-migrate-inspect) also include `history report` for checking the file. Keep `SOROBAN_RPC_URL` in CI secrets when it has a key, not in the script or the history file.
+
+### GitLab CI and GitLab Pages
+
+Add a job like this to `.gitlab-ci.yml`. It runs on the default branch and publishes `public/history.json` with GitLab Pages:
+
+```yaml
+pages:
+  image: golang:1.26
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+  script:
+    - export PATH="$(go env GOPATH)/bin:$PATH"
+    - go install github.com/budgetgate/soroban-budget-core@v0.2.8
+    - budget-core --fixture budget/fixture.json --rpc-url "$SOROBAN_RPC_URL" --commit-sha "$CI_COMMIT_SHA" --output-json new.json
+    - budget-core history append --history public/history.json new.json --limit 200
+  artifacts:
+    paths:
+      - public
+```
+
+The dashboard URL is `https://<namespace>.gitlab.io/<project>/history.json`. The dashboard fetches it from another origin, so the response must carry the `Access-Control-Allow-Origin` header shown below. GitLab Pages adds it for public pages; check your project's response with `curl -I` and add the header in front if it is missing.
+
+### Plain web server (nginx)
+
+Serve only the history file, with the header browsers need for a cross-origin read:
+
+```nginx
+location = /history.json {
+    root /var/www/budgetgate;
+    default_type application/json;
+    add_header Access-Control-Allow-Origin * always;
+    add_header Cache-Control "public, max-age=60";
+}
+```
+
+`Access-Control-Allow-Origin: *` is required because the dashboard is on another origin. Without it, the browser blocks the read and the page shows a failed fetch. Do not require cookies or authentication: the dashboard sends none.
+
+### How many snapshots
+
+Keep the last 200 snapshots, as the script does with `--limit 200`. This matches the GitHub Action, and it is the size the dashboard's charts and tables are checked at (200 snapshots of 30 functions, about 1.1 MB). More snapshots make the file larger and the charts denser without showing older history clearly. Core's `history append` drops the oldest snapshots when the limit is reached.
+
+### What becomes public
+
+The history is served to anyone with its URL, and the dashboard has no token. Each snapshot contains commit SHAs, measurement times, network, function names and fixture IDs, resource measurements and shares of network caps. Treat the file as public:
+
+- Do not put secrets, private keys, private source or untrusted input in the fixture, its arguments or `--rpc-url`. Keep RPC URLs with keys in CI secrets.
+- Anyone who can read the URL can see which commits and functions you measure.
+- Serve only `history.json` (and `public/` when you use Pages), not your whole repository or CI workspace.
+
 <p align="center">
   <img src=".github/screenshots/function-history.png" alt="The history table for deposit_alice, newest first: the same values at every commit from 79c99ec on, with ±0% changes, and &quot;not in this snapshot&quot; for the older commits.">
 </p>
@@ -59,7 +128,7 @@ Each feature in a paragraph; the exact rules are in the [dashboard docs](https:/
 ## Limitations
 
 - **Public repositories only.** The dashboard has no token, so it cannot read private repositories, and `github://` sources share GitHub's limit of 60 unauthenticated requests per hour per IP address.
-- **Needs the Action's history.** Charts over time need the Action's `history-branch` input (since `v0.2.0`), which keeps the last 200 snapshots.
+- **Needs a history file.** Charts over time need a history written by the Action's `history-branch` input (since `v0.2.0`), or by core and a script as shown above. Both keep the last 200 snapshots.
 - **Caching.** A `github://` history is reused for as long as GitHub says it is fresh (60 s on the Contents API); the page says when it was fetched. An `https://` source is left to the browser's cache: raw.githubusercontent.com may show the same copy for up to 5 minutes. The refresh button reloads even when the URL is unchanged. The page stays visible meanwhile; if the refresh fails, the old data stays with the reason and the time it was loaded.
 - **Fixed thresholds.** The 10% regression check, and the alerts' 80% and 10%, match core's defaults; the dashboard does not read your own flags.
 - **Cap alerts** need 5 measurements with a cap figure (snapshots made before core read network caps have none), and cannot say which metric is closing in on its cap.
