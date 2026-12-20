@@ -1134,6 +1134,25 @@ describe('Dashboard App UI Component', () => {
       expect(rows[0]).toHaveTextContent('not recorded');
     });
 
+    it('shows how stable each cost is, and says when there are too few measurements', async () => {
+      fetchHistory.mockResolvedValueOnce({
+        snapshots: [snapshot('c000001', [fn('mint', 100)]), snapshot('c000002', [fn('mint', 110)])],
+      });
+      const { unmount } = render(<App />);
+      let table = await screen.findByRole('region', { name: 'Functions' });
+      expect(within(table).getAllByRole('row')[1]).toHaveTextContent('Too few measurements (2 of 3 needed)');
+      unmount();
+
+      fetchHistory.mockResolvedValueOnce({
+        snapshots: [100, 110, 105, 200].map((cpu, i) => snapshot(`c00000${i}`, [fn('mint', cpu)])),
+      });
+      render(<App />);
+      table = await screen.findByRole('region', { name: 'Functions' });
+      const row = within(table).getAllByRole('row')[1];
+      expect(row).toHaveTextContent('Changed in 3 of 3 steps between measurements');
+      expect(row).toHaveTextContent('larger than any of the last 2 changes');
+    });
+
     it('opens a function history from the table and returns to all functions', async () => {
       fetchHistory.mockResolvedValue(history);
       render(<App />);
@@ -2363,7 +2382,8 @@ describe('readable numbers', () => {
     expect(copy.defaultPrevented).toBe(true);
     const [type, text] = setData.mock.calls[0];
     expect(type).toBe('text/plain');
-    expect((text as string).split('\t').slice(3, 6)).toEqual(['38,214,556+0.6%', '2,048 B+33.3%', '80 B±0%']);
+    // The Cost stability column comes before the numbers.
+    expect((text as string).split('\t').slice(4, 7)).toEqual(['38,214,556+0.6%', '2,048 B+33.3%', '80 B±0%']);
     window.getSelection()!.removeAllRanges();
   });
 
