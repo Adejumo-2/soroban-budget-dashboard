@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { clearGithubCache, fetchSnapshotHistory, githubFetchInfo, maxAgeSeconds, parseHistory, rateLimitFrom, RateLimitError } from './api';
+import { clearGithubCache, fetchGithubTags, fetchSnapshotHistory, githubFetchInfo, githubRepoFromUrl, MAX_HISTORY_BYTES, maxAgeSeconds, parseDataSource, parseHistory, rateLimitFrom, RateLimitError, resolveDataSource, subscribeHistoryProgress } from './api';
+import { historyOrderInfo } from './snapshotOrder';
 
 // Stands in for the network on github:// reads; a response body can be read only once, so each
 // call gets a new Response.
@@ -54,14 +55,53 @@ describe('parseHistory', () => {
     expect(parseHistory(single)).toEqual({ snapshots: [single] });
   });
 
-  it('accepts a list of snapshots and orders it by generated_at', () => {
+  it('keeps the file order of a list when any snapshot has no valid time', () => {
     const later = snapshot('2.0', { generated_at: '2026-10-27T14:07:44Z', commit_sha: 'later' });
     const earlier = snapshot('2.0', { generated_at: '2026-10-27T14:07:42Z', commit_sha: 'earlier' });
     const undated = snapshot('1.0', { generated_at: '', commit_sha: 'undated' });
 
     const parsed = parseHistory([later, undated, earlier]);
 
-    expect(parsed.snapshots.map(s => s.commit_sha)).toEqual(['undated', 'earlier', 'later']);
+    expect(parsed.snapshots.map(s => s.commit_sha)).toEqual(['later', 'undated', 'earlier']);
+    expect(historyOrderInfo(parsed)).toEqual({ allTimes: false, reordered: false, repeated: [] });
+  });
+
+  it('orders a list by generated_at when every time is valid and says it reordered', () => {
+    const later = snapshot('2.0', { generated_at: '2026-10-27T14:07:44Z', commit_sha: 'later' });
+    const earlier = snapshot('2.0', { generated_at: '2026-10-27T14:07:42Z', commit_sha: 'earlier' });
+
+    const parsed = parseHistory([later, earlier]);
+
+    expect(parsed.snapshots.map(s => s.commit_sha)).toEqual(['earlier', 'later']);
+    expect(historyOrderInfo(parsed)?.reordered).toBe(true);
+  });
+
+  it('orders a history object by generated_at when every time is valid, keeping other fields', () => {
+    const later = snapshot('2.0', { generated_at: '2026-10-27T14:07:44Z', commit_sha: 'later' });
+    const earlier = snapshot('2.0', { generated_at: '2026-10-27T14:07:42Z', commit_sha: 'earlier' });
+    const data = { snapshots: [later, earlier], dashboard_note: { not_measured: 'sample' } };
+
+    const parsed = parseHistory(data);
+
+    expect(parsed.snapshots.map(s => s.commit_sha)).toEqual(['earlier', 'later']);
+    expect(parsed.dashboard_note).toEqual({ not_measured: 'sample' });
+    expect(historyOrderInfo(parsed)?.reordered).toBe(true);
+  });
+
+  it('keeps the last copy of a repeated commit and records which measurement counts', () => {
+    const first = snapshot('1.0', { generated_at: '2026-10-27T14:07:40Z', commit_sha: 'aaaaaaa', functions: [validFn({ cpu_instructions: 1000 })] });
+    const earlier = snapshot('1.0', { generated_at: '2026-10-27T14:07:42Z', commit_sha: 'bbbbbbb', functions: [validFn({ cpu_instructions: 1100 })] });
+    const later = snapshot('1.0', { generated_at: '2026-10-27T14:07:44Z', commit_sha: 'bbbbbbb', functions: [validFn({ cpu_instructions: 1200 })] });
+
+    const parsed = parseHistory({ snapshots: [first, earlier, later] });
+
+    expect(parsed.snapshots).toEqual([first, later]);
+    const repeated = historyOrderInfo(parsed)?.repeated ?? [];
+    expect(repeated).toHaveLength(1);
+    expect(repeated[0].commit).toBe('bbbbbbb');
+    expect(repeated[0].kept).toBe(later);
+    expect(repeated[0].dropped).toEqual([earlier]);
+    expect(repeated[0].different).toBe(true);
   });
 
   it('accepts an empty list as an empty history', () => {
@@ -91,6 +131,25 @@ describe('parseHistory', () => {
     { name: 'rejects string read_entries', data: { snapshots: [snapshot('2.0', { functions: [validFn({ read_entries: '3' })] })] }, error: /^Snapshot 1 \(commit abcdef0\), function "mint" has invalid "read_entries"/ },
   ])('$name', ({ data, error }) => {
     expect(() => parseHistory(data)).toThrow(error);
+  });
+});
+
+describe('githubRepoFromUrl', () => {
+  it.each([
+    { name: 'a github:// history', url: 'github://BudgetGate/budgetgate-action-test/budgetgate-history/history.json', want: { owner: 'BudgetGate', repo: 'budgetgate-action-test' } },
+    { name: 'a raw.githubusercontent.com history', url: 'https://raw.githubusercontent.com/BudgetGate/budgetgate-action-test/budgetgate-history/history.json', want: { owner: 'BudgetGate', repo: 'budgetgate-action-test' } },
+    { name: 'percent-encoded segments', url: 'github://own%20er/re%2Fpo/main/history.json', want: { owner: 'own er', repo: 're/po' } },
+    { name: 'another https host', url: 'https://example.test/BudgetGate/repo/main/history.json', want: null },
+    { name: 'a raw URL over http', url: 'http://raw.githubusercontent.com/o/r/main/history.json', want: null },
+    { name: 'a github.com page URL', url: 'https://github.com/o/r/blob/main/history.json', want: null },
+    { name: 'github:// without enough parts', url: 'github://owner/repo', want: null },
+    { name: 'github:// with an empty owner', url: 'github:///repo/main/history.json', want: null },
+    { name: 'a raw URL with too few segments', url: 'https://raw.githubusercontent.com/owner/repo', want: null },
+    { name: 'a raw URL without a ref', url: 'https://raw.githubusercontent.com/owner/repo/', want: null },
+    { name: 'an empty string', url: '', want: null },
+    { name: 'a malformed URL', url: 'not a url', want: null },
+  ])('$name → $want', ({ url, want }) => {
+    expect(githubRepoFromUrl(url)).toEqual(want);
   });
 });
 
@@ -291,6 +350,163 @@ describe('fetchSnapshotHistory', () => {
       await expect(fetchSnapshotHistory(url, () => 1000)).rejects.toThrow(/schema_version "3\.0"/);
       expect(githubFetchInfo(url)).toBeNull();
     });
+  });
+});
+
+describe('parseDataSource', () => {
+  const repoUrl = 'github://BudgetGate/budgetgate-action-test/budgetgate-history/history.json';
+  it.each([
+    { name: 'owner/repo', input: 'BudgetGate/budgetgate-action-test', want: { url: repoUrl, shorthand: true, owner: 'BudgetGate', repo: 'budgetgate-action-test' } },
+    { name: 'owner/repo with spaces around it', input: '  BudgetGate/budgetgate-action-test  ', want: { url: repoUrl, shorthand: true, owner: 'BudgetGate', repo: 'budgetgate-action-test' } },
+    { name: 'https://github.com/owner/repo', input: 'https://github.com/BudgetGate/budgetgate-action-test', want: { url: repoUrl, shorthand: true, owner: 'BudgetGate', repo: 'budgetgate-action-test' } },
+    { name: 'https://github.com/owner/repo/', input: 'https://github.com/BudgetGate/budgetgate-action-test/', want: { url: repoUrl, shorthand: true, owner: 'BudgetGate', repo: 'budgetgate-action-test' } },
+    { name: 'https://github.com/owner/repo.git', input: 'https://github.com/BudgetGate/budgetgate-action-test.git', want: { url: repoUrl, shorthand: true, owner: 'BudgetGate', repo: 'budgetgate-action-test' } },
+    { name: 'a full github:// address', input: 'github://owner/repo/main/custom.json', want: { url: 'github://owner/repo/main/custom.json', shorthand: false } },
+    { name: 'a raw GitHub address', input: 'https://raw.githubusercontent.com/o/r/main/history.json', want: { url: 'https://raw.githubusercontent.com/o/r/main/history.json', shorthand: false } },
+    { name: 'another https address', input: 'https://example.test/history.json', want: { url: 'https://example.test/history.json', shorthand: false } },
+    { name: 'an empty string', input: '', want: { url: '', shorthand: false } },
+  ])('$name', ({ input, want }) => {
+    expect(parseDataSource(input)).toEqual(want);
+    expect(resolveDataSource(input)).toBe(want.url);
+  });
+
+  it.each([
+    { name: 'a plain word', input: 'not-a-source' },
+    { name: 'too many parts', input: 'owner/repo/extra' },
+    { name: 'an unsupported scheme', input: 'ftp://example.test/history.json' },
+    { name: 'a relative path', input: 'history.json' },
+    { name: 'a token-like owner', input: 'own er/repo' },
+  ])('rejects $name', ({ input }) => {
+    expect(() => parseDataSource(input)).toThrow(/Enter a GitHub repository as owner\/repo or https:\/\/github.com\/owner\/repo/);
+  });
+});
+
+describe('repository shorthand in fetchSnapshotHistory', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    githubFetch.mockReset();
+    clearGithubCache();
+  });
+
+  it('loads history.json from the budgetgate-history branch for owner/repo', async () => {
+    githubResponds(JSON.stringify({ snapshots: [] }));
+
+    await fetchSnapshotHistory('BudgetGate/budgetgate-action-test');
+    expect(githubFetch).toHaveBeenCalledExactlyOnceWith(
+      'https://api.github.com/repos/BudgetGate/budgetgate-action-test/contents/history.json?ref=budgetgate-history',
+      { headers: { Accept: 'application/vnd.github.v3.raw' } },
+    );
+    expect(githubFetchInfo('BudgetGate/budgetgate-action-test')).not.toBeNull();
+  });
+
+  it('turns a missing shorthand history into a message naming the branch, file and how to create them', async () => {
+    githubResponds(JSON.stringify({ message: 'Not Found' }), { 'content-type': 'application/json' }, 404);
+
+    const error = await fetchSnapshotHistory('BudgetGate/budgetgate-action-test').catch((e: unknown) => e);
+    expect((error as Error).message).toContain('No history.json was found in BudgetGate/budgetgate-action-test on branch "budgetgate-history"');
+    expect((error as Error).message).toContain('history-branch is budgetgate-history');
+    expect((error as Error).message).toContain('github://BudgetGate/budgetgate-action-test/<branch>/<path>');
+  });
+
+  it('rejects input that is neither a repository nor an address with a clear message', async () => {
+    await expect(fetchSnapshotHistory('not a source')).rejects.toThrow(/Enter a GitHub repository as owner\/repo/);
+  });
+});
+
+describe('history size limit and progress', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    githubFetch.mockReset();
+    clearGithubCache();
+  });
+
+  it('refuses a response whose content-length is over the limit before reading it', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{}', {
+      headers: { 'content-length': String(MAX_HISTORY_BYTES + 1) },
+    })));
+
+    await expect(fetchSnapshotHistory('https://example.test/huge.json')).rejects.toThrow(/larger than the 10 MiB limit/);
+  });
+
+  it('stops reading while streaming when the server sends no size', async () => {
+    let chunksPulled = 0;
+    const chunk = new Uint8Array(1024 * 1024).fill(32);
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        chunksPulled += 1;
+        controller.enqueue(chunk);
+        if (chunksPulled > 50) controller.close();
+      },
+    });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(stream)));
+
+    await expect(fetchSnapshotHistory('https://example.test/huge.json')).rejects.toThrow(/larger than the 10 MiB limit.*Use a shorter history/);
+    expect(chunksPulled).toBeLessThan(15);
+  });
+
+  it('reports progress for a streamed response', async () => {
+    const body = JSON.stringify({ snapshots: [] });
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(body));
+        controller.close();
+      },
+    });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(stream)));
+    const seen: { received: number; total: number | null }[] = [];
+    const unsubscribe = subscribeHistoryProgress((source, received, total) => {
+      if (source === 'https://example.test/history.json') seen.push({ received, total });
+    });
+    try {
+      await fetchSnapshotHistory('https://example.test/history.json');
+    } finally {
+      unsubscribe();
+    }
+    expect(seen.at(-1)).toEqual({ received: new TextEncoder().encode(body).byteLength, total: null });
+  });
+});
+
+describe('fetchGithubTags', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    githubFetch.mockReset();
+    clearGithubCache();
+  });
+
+  it('lists tags with their commits and reuses the result for max-age', async () => {
+    githubResponds(JSON.stringify([
+      { name: 'v1.4.0', commit: { sha: 'abcdef0123456789' } },
+      { name: 'v1.3.0', commit: { sha: '0123456789abcdef' } },
+    ]), { 'content-type': 'application/json', 'cache-control': 'public, max-age=60' });
+    const t0 = Date.UTC(2026, 11, 20, 12, 0, 0);
+
+    await expect(fetchGithubTags('owner', 'repo', () => t0)).resolves.toEqual([
+      { name: 'v1.4.0', commit: 'abcdef0123456789' },
+      { name: 'v1.3.0', commit: '0123456789abcdef' },
+    ]);
+    await fetchGithubTags('owner', 'repo', () => t0 + 59_999);
+    expect(githubFetch).toHaveBeenCalledTimes(1);
+    expect(githubFetch.mock.calls[0][0]).toBe('https://api.github.com/repos/owner/repo/tags?per_page=100');
+
+    await fetchGithubTags('owner', 'repo', () => t0 + 60_000);
+    expect(githubFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps rate limits as RateLimitError so the page can explain them', async () => {
+    githubResponds(
+      JSON.stringify({ message: 'API rate limit exceeded for 203.0.113.1.' }),
+      { 'content-type': 'application/json', 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1793102400' },
+      403,
+    );
+
+    const error = await fetchGithubTags('owner', 'repo').catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(RateLimitError);
+    expect((error as RateLimitError).retryAt).toEqual(new Date(1793102400 * 1000));
+  });
+
+  it('rejects a response that is not a list of tags', async () => {
+    githubResponds(JSON.stringify({ message: 'Not Found' }), { 'content-type': 'application/json' }, 404);
+    await expect(fetchGithubTags('owner', 'repo')).rejects.toThrow('Could not load release tags: Not Found');
   });
 });
 
