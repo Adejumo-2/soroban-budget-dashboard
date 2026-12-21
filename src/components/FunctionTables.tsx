@@ -56,9 +56,9 @@ const HISTORY_COLUMNS: SortColumn<HistorySortKey>[] = [
 
 const SORT_HINT = 'Select a heading to sort, again to reverse it, a third time for the original order. Shift-click adds another column. Unknown values stay last.';
 
-const controlLabel = 'block text-xs text-[#00ff9d] font-bold uppercase tracking-widest mb-1';
+const controlLabel = 'block text-xs text-accent font-bold uppercase tracking-widest mb-1';
 const toggleClass = (active: boolean) =>
-  `glass-button px-3 py-2 text-xs uppercase whitespace-nowrap ${active ? 'bg-[#00ff9d]/20 underline' : 'opacity-70'}`;
+  `glass-button px-3 py-2 text-xs uppercase whitespace-nowrap ${active ? 'bg-accent/20 underline' : 'opacity-70'}`;
 
 function sortStorageKey(sourceKey: string): string {
   let hash = 0x811c9dc5;
@@ -115,7 +115,7 @@ function SortableHeader<K extends string>({
       <button
         type="button"
         onClick={event => onSort(column.key, event.shiftKey)}
-        className="inline-flex items-center gap-1 uppercase tracking-widest cursor-pointer hover:underline focus-visible:outline focus-visible:outline-[#00ff9d]"
+        className="inline-flex items-center gap-1 uppercase tracking-widest cursor-pointer hover:underline focus-visible:outline focus-visible:outline-accent"
       >
         {label ?? column.label}
         {spec && (
@@ -181,13 +181,13 @@ function SortSelect<K extends string>({
         id={id}
         value={value}
         onChange={event => handleChange(event.target.value)}
-        className="glass-input text-[#00ff9d] text-xs block w-full p-2 outline-none cursor-pointer font-mono"
+        className="glass-input text-accent text-xs block w-full p-2 outline-none cursor-pointer font-mono"
       >
-        <option value="" className="bg-[#030303]">{defaultLabel}</option>
-        {sort.length > 1 && <option value="multiple" className="bg-[#030303]">Multiple columns</option>}
+        <option value="" className="bg-surface">{defaultLabel}</option>
+        {sort.length > 1 && <option value="multiple" className="bg-surface">Multiple columns</option>}
         {columns.flatMap(column =>
           (['asc', 'desc'] as const).map(direction => (
-            <option key={`${column.key}:${direction}`} value={`${column.key}:${direction}`} className="bg-[#030303]">
+            <option key={`${column.key}:${direction}`} value={`${column.key}:${direction}`} className="bg-surface">
               {column.label}, {direction === 'asc' ? 'ascending' : 'descending'}
             </option>
           )),
@@ -283,7 +283,7 @@ function CommitCell({ commit, commitSha, repo }: { commit: string; commitSha: st
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      className="underline decoration-dotted underline-offset-2 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00ff9d]"
+      className="underline decoration-dotted underline-offset-2 hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
     >
       {label}
     </a>
@@ -321,7 +321,7 @@ function readStoredGrouping(sourceKey: string): '' | FunctionGroupSeparator {
   }
 }
 
-const th = 'px-4 py-3 text-left text-[10px] font-bold uppercase tracking-widest text-[#00ff9d]/70 whitespace-nowrap';
+const th = 'px-4 py-3 text-left text-[10px] font-bold uppercase tracking-widest text-accent/70 whitespace-nowrap';
 const td = 'px-4 py-3 text-xs whitespace-nowrap';
 
 // What the Cost stability column measures (see functionStability in metrics.ts).
@@ -369,11 +369,11 @@ function MetricValue({ row, metric, format, mode }: { row: FunctionRow; metric: 
   const up = (measured.delta ?? 0) > 0;
   const small = isSmallBase({ ...measured, metric });
   return (
-    <span className={`tabular-nums ${value === null ? 'text-[#00ff9d]/40' : 'text-white'}`}>
+    <span className={`tabular-nums ${value === null ? 'text-accent/40' : 'text-ink'}`}>
       {value === null ? 'not reported' : <Num shown={format(value)} />}
       {change && (
         // The sign carries the direction; color only repeats it.
-        <span className={`ml-2 ${small ? 'text-[#00ff9d]/40' : up ? 'text-[#ff0080]' : 'text-[#00ff9d]/60'}`}>
+        <span className={`ml-2 ${small ? 'text-accent/40' : up ? 'text-alert' : 'text-accent/60'}`}>
           {change}
           {small && <span className="ml-1 text-[10px] uppercase" title={t('tables.smallBaseTitle')}>{t('tables.smallBase')}</span>}
         </span>
@@ -398,9 +398,9 @@ function MemoryValue({ row, format }: { row: FunctionRow; format: (value: number
   const change = formatChange(row.memoryChangePct);
   const up = (row.memoryChangePct ?? 0) > 0;
   return (
-    <span className={`tabular-nums ${row.memory === null ? 'text-[#00ff9d]/40' : 'text-white'}`}>
+    <span className={`tabular-nums ${row.memory === null ? 'text-accent/40' : 'text-ink'}`}>
       {row.memory === null ? 'not reported' : <Num shown={format(row.memory)} />}
-      {change && <span className={`ml-2 ${up ? 'text-[#ff0080]' : 'text-[#00ff9d]/60'}`}>{change}</span>}
+      {change && <span className={`ml-2 ${up ? 'text-alert' : 'text-accent/60'}`}>{change}</span>}
     </span>
   );
 }
@@ -416,8 +416,8 @@ function MemoryCell({ row, format }: { row: FunctionRow; format: (value: number)
 // One labelled value in a card: the same text the table puts under the column heading.
 function CardField({ label, help, children }: { label: string; help?: MetricHelp; children: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 py-1.5 border-b border-[#00ff9d]/10 last:border-b-0">
-      <dt className="text-[10px] font-bold uppercase tracking-widest text-[#00ff9d]/70">
+    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 py-1.5 border-b border-accent/10 last:border-b-0">
+      <dt className="text-[10px] font-bold uppercase tracking-widest text-accent/70">
         {label}{help && <HelpTip help={help} />}
       </dt>
       <dd className="min-w-0 break-words text-right text-xs">{children}</dd>
@@ -440,13 +440,13 @@ interface SummaryCardProps {
 function SummaryCard({ summary: { name, latest, inLatestSnapshot, recent, stability }, onSelect, trendMetric, trendLabel, showMemory, formats, memoryFormat, mode, repo }: SummaryCardProps) {
   const { t } = useI18n();
   return (
-    <li className="border border-[#00ff9d]/20 bg-black/30">
+    <li className="border border-accent/20 bg-surface/30">
       <article className="p-4">
         <h4 className="text-xs">
           <button
             type="button"
             onClick={() => onSelect(name)}
-            className="flex items-center gap-1 text-[#00ff9d] font-bold hover:underline"
+            className="flex items-center gap-1 text-accent font-bold hover:underline"
             aria-label={`Show history of ${name}`}
           >
             {name}
@@ -455,8 +455,8 @@ function SummaryCard({ summary: { name, latest, inLatestSnapshot, recent, stabil
         </h4>
         <dl className="mt-2">
           <CardField label="Measured at">
-            <span className="text-[#00ff9d]/70"><CommitCell commit={latest.commit} commitSha={latest.commitSha} repo={repo} /></span>
-            {!inLatestSnapshot && <span className="ml-2 text-[#ff0080] uppercase">{NOT_IN_LATEST}</span>}
+            <span className="text-accent/70"><CommitCell commit={latest.commit} commitSha={latest.commitSha} repo={repo} /></span>
+            {!inLatestSnapshot && <span className="ml-2 text-alert uppercase">{NOT_IN_LATEST}</span>}
           </CardField>
           {trendMetric && (
             <CardField label={`Trend, last ${TREND_WINDOW}`}>
@@ -464,7 +464,7 @@ function SummaryCard({ summary: { name, latest, inLatestSnapshot, recent, stabil
             </CardField>
           )}
           <CardField label="Cost stability" help={STABILITY_HELP}>
-            <span className="text-[#00ff9d]/70">{stabilityText(stability)}</span>
+            <span className="text-accent/70">{stabilityText(stability)}</span>
           </CardField>
           {latest.present ? (
             <>
@@ -479,12 +479,12 @@ function SummaryCard({ summary: { name, latest, inLatestSnapshot, recent, stabil
                 </CardField>
               )}
               <CardField label="Of network cap" help={helpFor('Of network cap')}>
-                <span className="tabular-nums text-[#00ff9d]/70">{formatCap(latest.pctOfNetworkCap, t)}</span>
+                <span className="tabular-nums text-accent/70">{formatCap(latest.pctOfNetworkCap, t)}</span>
               </CardField>
             </>
           ) : (
             <CardField label="Measurement">
-              <span className="text-[#ff0080] uppercase">{REPEATED_NOTE}</span>
+              <span className="text-alert uppercase">{REPEATED_NOTE}</span>
             </CardField>
           )}
         </dl>
@@ -550,7 +550,7 @@ function SummaryTable({
       <table className="w-full border-collapse font-mono">
         <caption className="sr-only">{caption}</caption>
         <thead>
-          <tr className="border-b border-[#00ff9d]/20">
+          <tr className="border-b border-accent/20">
             <SortableHeader column={SUMMARY_COLUMNS[0]} sort={sort} onSort={onSort} />
             <SortableHeader column={SUMMARY_COLUMNS[1]} sort={sort} onSort={onSort} />
             <th className={th} scope="col">Cost stability<HelpTip help={STABILITY_HELP} /></th>
@@ -562,23 +562,23 @@ function SummaryTable({
         </thead>
         <tbody>
           {summaries.map(({ name, latest, inLatestSnapshot, recent, stability }) => (
-            <tr key={name} className="border-b border-[#00ff9d]/10 hover:bg-[#00ff9d]/5">
+            <tr key={name} className="border-b border-accent/10 hover:bg-accent/5">
               <th className={`${td} text-left`} scope="row">
                 <button
                   type="button"
                   onClick={() => onSelect(name)}
-                  className="flex items-center gap-1 text-[#00ff9d] font-bold hover:underline"
+                  className="flex items-center gap-1 text-accent font-bold hover:underline"
                   aria-label={t('tables.showHistory', { name })}
                 >
                   {name}
                   <ChevronRight className="w-3 h-3" />
                 </button>
               </th>
-              <td className={`${td} text-[#00ff9d]/70`}>
+              <td className={`${td} text-accent/70`}>
                 <CommitCell commit={latest.commit} commitSha={latest.commitSha} repo={repo} />
-                {!inLatestSnapshot && <span className="ml-2 text-[#ff0080] uppercase">{NOT_IN_LATEST}</span>}
+                {!inLatestSnapshot && <span className="ml-2 text-alert uppercase">{NOT_IN_LATEST}</span>}
               </td>
-              <td className={`${td} text-[#00ff9d]/70 whitespace-normal min-w-48`}>{stabilityText(stability)}</td>
+              <td className={`${td} text-accent/70 whitespace-normal min-w-48`}>{stabilityText(stability)}</td>
               {trendMetric && (
                 <td className={`${td} ${trendCell}`}>
                   <TrendLine values={recent.map(r => r.values[trendMetric])} label={trendLabel} />
@@ -588,10 +588,10 @@ function SummaryTable({
                 <>
                   {COLUMNS.map(c => <MetricCell key={c.key} row={latest} metric={c.key} format={formats[c.key]} mode={mode} />)}
                   {showMemory && <MemoryCell row={latest} format={memoryFormat} />}
-                  <td className={`${td} text-right tabular-nums text-[#00ff9d]/70`}>{formatCap(latest.pctOfNetworkCap, t)}</td>
+                  <td className={`${td} text-right tabular-nums text-accent/70`}>{formatCap(latest.pctOfNetworkCap, t)}</td>
                 </>
               ) : (
-                <td className={`${td} text-[#ff0080] uppercase`} colSpan={COLUMNS.length + (showMemory ? 3 : 2)}>{REPEATED_NOTE}</td>
+                <td className={`${td} text-alert uppercase`} colSpan={COLUMNS.length + (showMemory ? 3 : 2)}>{REPEATED_NOTE}</td>
               )}
             </tr>
           ))}
@@ -671,23 +671,23 @@ function FunctionsTableView({ summaries, onSelect, sourceKey, repo, context, sho
   };
 
   return (
-    <section className="p-6 bg-black/40 border-t border-[#00ff9d]/20" aria-label={t('tables.functions')}>
+    <section className="p-6 bg-surface/40 border-t border-accent/20" aria-label={t('tables.functions')}>
       <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4 mb-4">
         <div>
-          <h3 className="text-sm font-bold text-[#00ff9d] uppercase tracking-widest mb-1 flex items-center gap-2">
+          <h3 className="text-sm font-bold text-accent uppercase tracking-widest mb-1 flex items-center gap-2">
             <ListTree className="w-4 h-4" /> {t('tables.functions')}
           </h3>
-          <p className="text-[10px] text-[#00ff9d]/50 uppercase">
+          <p className="text-[10px] text-accent/50 uppercase">
             {t('tables.functionsNote')}
           </p>
-          <p className="text-[10px] text-[#00ff9d]/50 mt-1 max-w-3xl">{CAP_NOTE}</p>
-          <p className="text-[10px] text-[#00ff9d]/50 mt-1 max-w-3xl">
+          <p className="text-[10px] text-accent/50 mt-1 max-w-3xl">{CAP_NOTE}</p>
+          <p className="text-[10px] text-accent/50 mt-1 max-w-3xl">
             Cost stability uses CPU instructions from the same network: how often the value changed over the last 21 changes, the usual (median) and largest percent change, and how the latest change compares with the 20 before it. It does not say whether the code or the network caused a change.
           </p>
         </div>
         <div data-print="hide" className="flex flex-col sm:flex-row gap-4 shrink-0">
         <div className="hidden sm:block">
-          <label htmlFor="function-trend" className="block text-xs text-[#00ff9d] font-bold uppercase tracking-widest mb-1">
+          <label htmlFor="function-trend" className="block text-xs text-accent font-bold uppercase tracking-widest mb-1">
             {t('tables.trendLine')}
           </label>
           <select
@@ -695,17 +695,17 @@ function FunctionsTableView({ summaries, onSelect, sourceKey, repo, context, sho
             value={trendMetric ?? ''}
             onChange={event => setTrendMetric(COLUMNS.find(c => c.key === event.target.value)?.key ?? null)}
             aria-describedby="function-trend-hint"
-            className="glass-input text-[#00ff9d] text-xs block w-full sm:w-48 p-2 outline-none cursor-pointer font-mono"
+            className="glass-input text-accent text-xs block w-full sm:w-48 p-2 outline-none cursor-pointer font-mono"
           >
-            {COLUMNS.map(c => <option key={c.key} value={c.key} className="bg-[#030303]">{t(`metric.${c.key}`)}</option>)}
-            <option value="" className="bg-[#030303]">{t('tables.off')}</option>
+            {COLUMNS.map(c => <option key={c.key} value={c.key} className="bg-surface">{t(`metric.${c.key}`)}</option>)}
+            <option value="" className="bg-surface">{t('tables.off')}</option>
           </select>
-          <p id="function-trend-hint" className="text-[10px] text-[#00ff9d]/50 mt-1 max-w-48">
+          <p id="function-trend-hint" className="text-[10px] text-accent/50 mt-1 max-w-48">
             {t('tables.trendHint', { count: TREND_WINDOW })}
           </p>
         </div>
         <div>
-          <label htmlFor="function-grouping" className="block text-xs text-[#00ff9d] font-bold uppercase tracking-widest mb-1">
+          <label htmlFor="function-grouping" className="block text-xs text-accent font-bold uppercase tracking-widest mb-1">
             {t('tables.groupBy')}
           </label>
           <select
@@ -713,15 +713,15 @@ function FunctionsTableView({ summaries, onSelect, sourceKey, repo, context, sho
             value={separator}
             onChange={event => handleGroupingChange(event.target.value)}
             aria-describedby="function-grouping-hint"
-            className="glass-input text-[#00ff9d] text-xs block w-full lg:w-56 p-2 outline-none cursor-pointer font-mono"
+            className="glass-input text-accent text-xs block w-full lg:w-56 p-2 outline-none cursor-pointer font-mono"
           >
             {GROUPING_OPTIONS.map(option => (
-              <option key={option.value || 'off'} value={option.value} className="bg-[#030303]">
+              <option key={option.value || 'off'} value={option.value} className="bg-surface">
                 {option.label}
               </option>
             ))}
           </select>
-          <p id="function-grouping-hint" className="text-[10px] text-[#00ff9d]/50 mt-1 max-w-56">
+          <p id="function-grouping-hint" className="text-[10px] text-accent/50 mt-1 max-w-56">
             {t('tables.groupHint')}
           </p>
         </div>
@@ -736,7 +736,7 @@ function FunctionsTableView({ summaries, onSelect, sourceKey, repo, context, sho
             type="search"
             value={query}
             onChange={event => setQuery(event.target.value)}
-            className="glass-input text-[#00ff9d] text-xs block w-56 p-2 outline-none font-mono"
+            className="glass-input text-accent text-xs block w-56 p-2 outline-none font-mono"
           />
         </div>
         <div>
@@ -765,14 +765,14 @@ function FunctionsTableView({ summaries, onSelect, sourceKey, repo, context, sho
           onChange={next => applySort({ sort: next, metricBy })}
         />
       </div>
-      <p role="status" aria-label="Matching functions" aria-live="polite" className="text-xs text-[#00ff9d]/70 mb-1">
+      <p role="status" aria-label="Matching functions" aria-live="polite" className="text-xs text-accent/70 mb-1">
         Showing {filtered.length} of {functionCount(summaries.length, t)}
       </p>
-      <p className="text-[10px] text-[#00ff9d]/50 mb-4">{SORT_HINT}</p>
+      <p className="text-[10px] text-accent/50 mb-4">{SORT_HINT}</p>
 
       {filtered.length === 0 && summaries.length > 0 ? (
-        <div className="border border-[#00ff9d]/20 px-4 py-6 text-center">
-          <p className="text-xs text-[#00ff9d]/70 mb-3">No functions match this filter.</p>
+        <div className="border border-accent/20 px-4 py-6 text-center">
+          <p className="text-xs text-accent/70 mb-3">No functions match this filter.</p>
           <button type="button" onClick={clearFilter} className="glass-button px-4 py-2 text-xs uppercase">
             Clear filter
           </button>
@@ -782,25 +782,25 @@ function FunctionsTableView({ summaries, onSelect, sourceKey, repo, context, sho
       ) : (
         <div className="space-y-4">
           {grouped.groups.map(group => (
-            <details key={group.name} open className="border border-[#00ff9d]/20 bg-[#00ff9d]/5">
-              <summary className="cursor-pointer px-4 py-3 text-xs text-[#00ff9d] hover:bg-[#00ff9d]/10">
+            <details key={group.name} open className="border border-accent/20 bg-accent/5">
+              <summary className="cursor-pointer px-4 py-3 text-xs text-accent hover:bg-accent/10">
                 <span className="font-bold">{group.name}</span>
-                <span className="text-[#00ff9d]/60"> · {functionCount(group.summaries.length, t)} · {largestChangeText(group, t)}</span>
+                <span className="text-accent/60"> · {functionCount(group.summaries.length, t)} · {largestChangeText(group, t)}</span>
               </summary>
               <SummaryTable summaries={sortSummaries(group.summaries, sort, metricBy)} onSelect={onSelect} repo={repo} caption={`Functions in ${group.name}`} context={context} showMemory={showMemory} trendMetric={trendMetric} mode={mode} sort={sort} onSort={handleSort} />
             </details>
           ))}
           {grouped.ungrouped.length > 0 && (
-            <details open className="border border-[#00ff9d]/20">
-              <summary className="cursor-pointer px-4 py-3 text-xs text-[#00ff9d] hover:bg-[#00ff9d]/10">
+            <details open className="border border-accent/20">
+              <summary className="cursor-pointer px-4 py-3 text-xs text-accent hover:bg-accent/10">
                 <span className="font-bold">{t('tables.ungrouped')}</span>
-                <span className="text-[#00ff9d]/60"> · {functionCount(grouped.ungrouped.length, t)}</span>
+                <span className="text-accent/60"> · {functionCount(grouped.ungrouped.length, t)}</span>
               </summary>
               <SummaryTable summaries={sortSummaries(grouped.ungrouped, sort, metricBy)} onSelect={onSelect} repo={repo} caption="Functions without a group" context={context} showMemory={showMemory} trendMetric={trendMetric} mode={mode} sort={sort} onSort={handleSort} />
             </details>
           )}
           {grouped.groups.length === 0 && grouped.ungrouped.length === 0 && (
-            <p className="text-xs text-[#00ff9d]/60">{t('tables.noFunctions')}</p>
+            <p className="text-xs text-accent/60">{t('tables.noFunctions')}</p>
           )}
         </div>
       )}
@@ -829,14 +829,14 @@ const HistoryCard = memo(function HistoryCard({ row, index, highlighted, pinned,
   return (
     <li
       aria-current={pinned ? 'true' : undefined}
-      className={`border border-[#00ff9d]/20 ${highlighted ? 'bg-[#00ff9d]/15 outline outline-1 outline-[#00ff9d]' : 'bg-black/30'}`}
+      className={`border border-accent/20 ${highlighted ? 'bg-accent/15 outline outline-1 outline-accent' : 'bg-surface/30'}`}
     >
       <article className="p-4">
         <h4 className="text-xs">
           <button
             type="button"
             onClick={() => onOpen(index)}
-            className="flex items-center gap-1 text-[#00ff9d] font-bold hover:underline"
+            className="flex items-center gap-1 text-accent font-bold hover:underline"
             aria-label={`Open details of commit ${formatCommit(row.commit)}`}
           >
             {formatCommit(row.commit)}
@@ -850,7 +850,7 @@ const HistoryCard = memo(function HistoryCard({ row, index, highlighted, pinned,
             </CardField>
           )}
           <CardField label="Generated">
-            <span className="text-[#00ff9d]/70"><Time value={row.generatedAt} /></span>
+            <span className="text-accent/70"><Time value={row.generatedAt} /></span>
           </CardField>
           {row.present ? (
             <>
@@ -865,16 +865,16 @@ const HistoryCard = memo(function HistoryCard({ row, index, highlighted, pinned,
                 </CardField>
               )}
               <CardField label="Of network cap" help={helpFor('Of network cap')}>
-                <span className="tabular-nums text-[#00ff9d]/70">{formatCap(row.pctOfNetworkCap, t)}</span>
+                <span className="tabular-nums text-accent/70">{formatCap(row.pctOfNetworkCap, t)}</span>
               </CardField>
             </>
           ) : (
             <CardField label="Measurement">
-              <span className="text-[#ff0080] uppercase">{row.repeated ? REPEATED_NOTE : NOT_IN_SNAPSHOT}</span>
+              <span className="text-alert uppercase">{row.repeated ? REPEATED_NOTE : NOT_IN_SNAPSHOT}</span>
             </CardField>
           )}
           <CardField label="Your note">
-            <span className="whitespace-pre-wrap break-words text-[#00ff9d]/80">{note || 'No note'}</span>
+            <span className="whitespace-pre-wrap break-words text-accent/80">{note || 'No note'}</span>
           </CardField>
         </dl>
       </article>
@@ -888,34 +888,34 @@ const HistoryRow = memo(function HistoryRow({ row, index, highlighted, pinned, f
   return (
     <tr
       aria-current={pinned ? 'true' : undefined}
-      className={`border-b border-[#00ff9d]/10 ${highlighted ? 'bg-[#00ff9d]/15 outline outline-1 outline-[#00ff9d]' : ''}`}
+      className={`border-b border-accent/10 ${highlighted ? 'bg-accent/15 outline outline-1 outline-accent' : ''}`}
     >
-      <th className={`${td} text-left text-[#00ff9d] font-bold`} scope="row">
+      <th className={`${td} text-left text-accent font-bold`} scope="row">
         <span className="flex items-center gap-1">
           <CommitCell commit={row.commit} commitSha={row.commitSha} repo={repo} />
           <button
             type="button"
             onClick={() => onOpen(index)}
-            className="flex items-center text-[#00ff9d] hover:underline"
+            className="flex items-center text-accent hover:underline"
             aria-label={`Open details of commit ${formatCommit(row.commit)}`}
           >
             <ChevronRight className="w-3 h-3" />
           </button>
         </span>
       </th>
-      <td className={`${td} text-[#00ff9d]/70`}><Time value={row.generatedAt} /></td>
+      <td className={`${td} text-accent/70`}><Time value={row.generatedAt} /></td>
       {row.present ? (
         <>
           {COLUMNS.map(c => <MetricCell key={c.key} row={row} metric={c.key} format={formats[c.key]} mode={mode} />)}
           {memoryFormat && <MemoryCell row={row} format={memoryFormat} />}
-          <td className={`${td} text-right tabular-nums text-[#00ff9d]/70`}>{formatCap(row.pctOfNetworkCap, t)}</td>
+          <td className={`${td} text-right tabular-nums text-accent/70`}>{formatCap(row.pctOfNetworkCap, t)}</td>
         </>
       ) : (
-        <td className={`${td} text-[#ff0080] uppercase`} colSpan={COLUMNS.length + (memoryFormat ? 2 : 1)}>
+        <td className={`${td} text-alert uppercase`} colSpan={COLUMNS.length + (memoryFormat ? 2 : 1)}>
           {row.repeated ? t('tables.repeatedNote') : t('tables.notInSnapshot')}
         </td>
       )}
-      <td className="px-4 py-3 text-xs min-w-48 max-w-80 whitespace-normal break-words text-[#00ff9d]/80">{note}</td>
+      <td className="px-4 py-3 text-xs min-w-48 max-w-80 whitespace-normal break-words text-accent/80">{note}</td>
     </tr>
   );
 });
@@ -950,16 +950,16 @@ function FunctionHistoryTableView({ name, rows, onBack, context, repo, highlight
   const memoryFormat = useMemoryFormat(rows);
   const small = useSmallScreen();
   return (
-    <section id={`function-history-${name}`} className="p-6 bg-black/40 border-t border-[#00ff9d]/20" aria-label={`History of ${name}`}>
+    <section id={`function-history-${name}`} className="p-6 bg-surface/40 border-t border-accent/20" aria-label={`History of ${name}`}>
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
         <div>
-          <h3 className="text-sm font-bold text-[#00ff9d] uppercase tracking-widest mb-1 flex items-center gap-2">
+          <h3 className="text-sm font-bold text-accent uppercase tracking-widest mb-1 flex items-center gap-2">
             <History className="w-4 h-4" /> {t('tables.history')} <span className="normal-case">{name}</span>
           </h3>
-          <p className="text-[10px] text-[#00ff9d]/50 uppercase">
+          <p className="text-[10px] text-accent/50 uppercase">
             {sort.length === 0 ? t('tables.historyNote') : 'Sorted by the selected column. Changes are against the snapshot chosen above.'}
           </p>
-          <p className="text-[10px] text-[#00ff9d]/50 mt-1 max-w-3xl">{t('tables.capNote')}</p>
+          <p className="text-[10px] text-accent/50 mt-1 max-w-3xl">{t('tables.capNote')}</p>
         </div>
         <button type="button" onClick={onBack} className="glass-button px-4 py-2 flex items-center gap-2 text-xs whitespace-nowrap">
           <ArrowLeft className="w-4 h-4" /> {t('tables.allFunctionsButton')}
@@ -967,7 +967,7 @@ function FunctionHistoryTableView({ name, rows, onBack, context, repo, highlight
       </div>
       <div className="mb-3">
         <TableCopy table={() => historyTable(name, rows)} context={context} />
-        <p className="text-[10px] text-[#00ff9d]/50 mt-1">{t('tables.copyNote')}</p>
+        <p className="text-[10px] text-accent/50 mt-1">{t('tables.copyNote')}</p>
       </div>
       <div className="flex flex-wrap items-end gap-4 mb-2">
         <MetricSortToggle metricBy={metricBy} onChange={next => setSortState({ sort, metricBy: next })} />
@@ -980,7 +980,7 @@ function FunctionHistoryTableView({ name, rows, onBack, context, repo, highlight
           onChange={next => setSortState({ sort: next, metricBy })}
         />
       </div>
-      <p className="text-[10px] text-[#00ff9d]/50 mb-4">{SORT_HINT}</p>
+      <p className="text-[10px] text-accent/50 mb-4">{SORT_HINT}</p>
       {small ? (
         <ul aria-label="Snapshots" className="space-y-3 font-mono">
           {newestFirst.map((row, i) => {
@@ -1006,7 +1006,7 @@ function FunctionHistoryTableView({ name, rows, onBack, context, repo, highlight
       <div className="relative overflow-x-auto">
         <table className="w-full border-collapse font-mono">
           <thead>
-            <tr className="border-b border-[#00ff9d]/20">
+            <tr className="border-b border-accent/20">
               <SortableHeader column={HISTORY_COLUMNS[0]} label={t('tables.commit')} sort={sort} onSort={handleSort} />
               <SortableHeader column={HISTORY_COLUMNS[1]} label={t('tables.generated')} sort={sort} onSort={handleSort} />
               {COLUMNS.map((c, idx) => <SortableHeader key={c.key} column={HISTORY_COLUMNS[2 + idx]} label={t(`metric.${c.key}`)} sort={sort} onSort={handleSort} />)}
@@ -1066,7 +1066,7 @@ export function SnapshotDetails({ detail, index, count, onMove, onClose }: Snaps
     <section
       role="dialog"
       aria-labelledby="snapshot-details-title"
-      className="p-6 bg-black/60 border-t-2 border-white/60"
+      className="p-6 bg-surface/60 border-t-2 border-white/60"
       onKeyDown={e => {
         if (e.key === 'Escape') {
           e.stopPropagation();
@@ -1076,14 +1076,14 @@ export function SnapshotDetails({ detail, index, count, onMove, onClose }: Snaps
     >
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 mb-4">
         <div>
-          <h3 id="snapshot-details-title" ref={heading} tabIndex={-1} className="text-sm font-bold text-white uppercase tracking-widest mb-2 outline-none">
-            {title} <span className="text-[#00ff9d]/60 font-normal">{t('tables.snapshotOf', { index: index + 1, count })}</span>
+          <h3 id="snapshot-details-title" ref={heading} tabIndex={-1} className="text-sm font-bold text-ink uppercase tracking-widest mb-2 outline-none">
+            {title} <span className="text-accent/60 font-normal">{t('tables.snapshotOf', { index: index + 1, count })}</span>
           </h3>
-          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-[10px] uppercase text-[#00ff9d]/70">
-            <dt>{t('tables.commit')}</dt><dd className="text-white normal-case break-all">{notRecorded(detail.commit, t)}</dd>
-            <dt>{t('tables.generated')}</dt><dd className="text-white"><Time value={detail.generatedAt} /></dd>
-            <dt>{t('tables.network')}</dt><dd className="text-white">{notRecorded(detail.network, t)}</dd>
-            <dt>{t('tables.schema')}</dt><dd className="text-white">{notRecorded(detail.schemaVersion, t)}</dd>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-[10px] uppercase text-accent/70">
+            <dt>{t('tables.commit')}</dt><dd className="text-ink normal-case break-all">{notRecorded(detail.commit, t)}</dd>
+            <dt>{t('tables.generated')}</dt><dd className="text-ink"><Time value={detail.generatedAt} /></dd>
+            <dt>{t('tables.network')}</dt><dd className="text-ink">{notRecorded(detail.network, t)}</dd>
+            <dt>{t('tables.schema')}</dt><dd className="text-ink">{notRecorded(detail.schemaVersion, t)}</dd>
           </dl>
         </div>
         <div className="flex gap-2">
@@ -1099,12 +1099,12 @@ export function SnapshotDetails({ detail, index, count, onMove, onClose }: Snaps
         </div>
       </div>
       {detail.functions.length === 0 ? (
-        <p className="text-xs text-[#00ff9d]/60 uppercase">{t('tables.noFunctionsSnapshot')}</p>
+        <p className="text-xs text-accent/60 uppercase">{t('tables.noFunctionsSnapshot')}</p>
       ) : (
         <div className="relative overflow-x-auto">
           <table className="w-full border-collapse font-mono">
             <thead>
-              <tr className="border-b border-[#00ff9d]/20">
+              <tr className="border-b border-accent/20">
                 <th className={th} scope="col">{t('tables.function')}</th>
                 {COLUMNS.map(c => <th key={c.key} className={`${th} text-right`} scope="col">{t(`metric.${c.key}`)}</th>)}
                 <th className={`${th} text-right`} scope="col">{t('tables.ofNetworkCap')}</th>
@@ -1112,15 +1112,15 @@ export function SnapshotDetails({ detail, index, count, onMove, onClose }: Snaps
             </thead>
             <tbody>
               {detail.functions.map(({ name, row }) => (
-                <tr key={name} className="border-b border-[#00ff9d]/10">
-                  <th className={`${td} text-left text-[#00ff9d] font-bold`} scope="row">{name}</th>
+                <tr key={name} className="border-b border-accent/10">
+                  <th className={`${td} text-left text-accent font-bold`} scope="row">{name}</th>
                   {row.present ? (
                     <>
                       {COLUMNS.map(c => <MetricCell key={c.key} row={row} metric={c.key} format={formats[c.key]} mode="percent" />)}
-                      <td className={`${td} text-right tabular-nums text-[#00ff9d]/70`}>{formatCap(row.pctOfNetworkCap, t)}</td>
+                      <td className={`${td} text-right tabular-nums text-accent/70`}>{formatCap(row.pctOfNetworkCap, t)}</td>
                     </>
                   ) : (
-                    <td className={`${td} text-[#ff0080] uppercase`} colSpan={COLUMNS.length + 1}>{t('tables.repeatedNote')}</td>
+                    <td className={`${td} text-alert uppercase`} colSpan={COLUMNS.length + 1}>{t('tables.repeatedNote')}</td>
                   )}
                 </tr>
               ))}
