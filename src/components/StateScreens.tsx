@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { AlertTriangle, Clock, RefreshCw, Settings } from 'lucide-react';
 import type { LoadProgress, RateLimitError } from '../api';
 import { Time } from './Time';
+import { useI18n } from '../i18n';
 
 export function LoadingScreen({ progress }: { progress?: LoadProgress | null }) {
   // Progress is shown only when loading takes more than a moment, so fast reads do not blink.
@@ -41,34 +42,37 @@ export function LoadingScreen({ progress }: { progress?: LoadProgress | null }) 
 }
 
 export function RateLimitedScreen({ error }: { error: RateLimitError }) {
+  const { t } = useI18n();
   return (
     <div className="glass-panel p-12 text-center text-[#00ff9d]">
       <Clock className="w-12 h-12 mx-auto mb-4 opacity-60" />
-      <h2 className="text-xl font-bold mb-2 tracking-widest uppercase">Too many requests</h2>
+      <h2 className="text-xl font-bold mb-2 tracking-widest uppercase">{t('app.tooManyRequests')}</h2>
       <p className="text-sm text-[#00ff9d]/80">{error.message}</p>
       <p className="text-sm text-[#00ff9d]/80 mt-2">
-        {error.retryAt ? <>Try again after <Time value={error.retryAt} />.</> : 'Try again later.'}
+        {error.retryAt ? <>{t('app.tryAgainAfter')} <Time value={error.retryAt} />.</> : t('app.tryAgainLater')}
       </p>
     </div>
   );
 }
 
 export function ErrorScreen({ error }: { error: Error }) {
+  const { t } = useI18n();
   return (
     <div className="bg-[#ff0080]/10 border border-[#ff0080] p-8 text-center text-[#ff0080] backdrop-blur-xl shadow-[0_0_30px_rgba(255,0,128,0.2)]">
       <AlertTriangle className="w-12 h-12 mx-auto mb-4 text-[#ff0080] animate-pulse" />
-      <h2 className="text-xl font-bold mb-2 tracking-widest uppercase">The data could not be loaded</h2>
+      <h2 className="text-xl font-bold mb-2 tracking-widest uppercase">{t('app.loadErrorTitle')}</h2>
       <p className="text-[#ff0080]/80 text-sm">{error.message}</p>
     </div>
   );
 }
 
 export function EmptyScreen() {
+  const { t } = useI18n();
   return (
     <div className="glass-panel p-12 text-center text-[#00ff9d]/50">
       <Settings className="w-12 h-12 mx-auto mb-4 opacity-40" />
-      <h2 className="text-xl font-bold text-[#00ff9d] mb-2 tracking-widest uppercase">No snapshots</h2>
-      <p className="text-sm">This data source has no snapshots to show. Check the address above.</p>
+      <h2 className="text-xl font-bold text-[#00ff9d] mb-2 tracking-widest uppercase">{t('app.emptyTitle')}</h2>
+      <p className="text-sm">{t('app.emptyBody')}</p>
     </div>
   );
 }

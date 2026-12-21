@@ -4,6 +4,7 @@ import { Time } from './Time';
 import { METRIC_LABELS, REGRESSION_LIMIT_PCT } from '../metrics';
 import type { RegressionOffender, RegressionSummary } from '../metrics';
 import { copiedNumber, formatChange, METRIC_UNITS } from '../numbers';
+import { useI18n } from '../i18n';
 
 // More offenders than this are summarized as a count instead of listed.
 const MAX_OFFENDERS = 3;
@@ -35,14 +36,18 @@ interface StatusCardsProps {
 }
 
 function StatusCards({ latestSnapshot, regression, offenders, onSelect, functionCount, regressionDetail, regressionLimitPct = REGRESSION_LIMIT_PCT }: StatusCardsProps) {
+  const { t } = useI18n();
   // With a single snapshot there is nothing to compare, so no regression state either.
   const hasComparison = regression.comparable;
-  const regressionStatus = !hasComparison ? 'Not enough snapshots' : regression.hasRegression ? 'Regression Detected' : 'Clear';
+  const regressionStatus = !hasComparison ? t('status.notEnough') : regression.hasRegression ? t('status.regressionDetected') : t('status.clear');
   // Tailwind classes for each state: no comparison, clear, regression.
   const tone = (none: string, clear: string, regressed: string) =>
-    !hasComparison ? none : regressionStatus === 'Clear' ? clear : regressed;
+    !hasComparison ? none : !regression.hasRegression ? clear : regressed;
   const affectedLabel = regression.hasRegression
-    ? `${regression.affectedFunctions} ${regression.affectedFunctions === 1 ? 'function' : 'functions'}: ${regression.affectedMetrics.map(m => METRIC_LABELS[m]).join(', ')}`
+    ? t(regression.affectedFunctions === 1 ? 'status.affectedOne' : 'status.affectedMany', {
+      count: regression.affectedFunctions,
+      metrics: regression.affectedMetrics.map(m => t(`metric.${m}`)).join(', '),
+    })
     : null;
   const listed = regression.hasRegression ? offenders.slice(0, MAX_OFFENDERS) : [];
   const more = offenders.length - listed.length;
@@ -52,11 +57,11 @@ function StatusCards({ latestSnapshot, regression, offenders, onSelect, function
       <div className="glass-panel p-6 flex flex-col justify-center relative overflow-hidden group hover:border-[#00ff9d] transition-all duration-300">
         <div className="flex items-center gap-3 mb-3 text-[#00ff9d]">
           <Database className="w-5 h-5" />
-          <h3 className="font-bold text-xs tracking-widest uppercase">Latest commit</h3>
+          <h3 className="font-bold text-xs tracking-widest uppercase">{t('status.latestCommit')}</h3>
         </div>
-        <p className="text-3xl font-bold text-white tracking-tight mb-1">{latestSnapshot.commit_sha ? latestSnapshot.commit_sha.substring(0, 7) : 'not recorded'}</p>
-        <p className="text-[10px] text-[#00ff9d]/50 uppercase mt-1">The commit of the newest snapshot.</p>
-        <p className="text-xs text-[#00ff9d]/60 mt-2 uppercase">Measured at: <Time value={latestSnapshot.generated_at} /></p>
+        <p className="text-3xl font-bold text-white tracking-tight mb-1">{latestSnapshot.commit_sha ? latestSnapshot.commit_sha.substring(0, 7) : t('common.notRecorded')}</p>
+        <p className="text-[10px] text-[#00ff9d]/50 uppercase mt-1">{t('status.latestCommitNote')}</p>
+        <p className="text-xs text-[#00ff9d]/60 mt-2 uppercase">{t('status.measuredAt')} <Time value={latestSnapshot.generated_at} /></p>
       </div>
 
       <div className={`glass-panel p-6 flex flex-col relative overflow-hidden group transition-all duration-300 ${tone('border-[#00ff9d]/30', 'border-[#00ff9d]/40 shadow-[0_0_15px_rgba(0,255,157,0.1)]', 'border-[#ff0080] shadow-[0_0_30px_rgba(255,0,128,0.3)] bg-[#ff0080]/5')}`}>
@@ -114,10 +119,10 @@ function StatusCards({ latestSnapshot, regression, offenders, onSelect, function
       <div className="glass-panel p-6 flex flex-col justify-center relative overflow-hidden group hover:border-[#00ff9d] transition-all duration-300">
         <div className="flex items-center gap-3 mb-3 text-[#00ff9d]">
           <Server className="w-5 h-5" />
-          <h3 className="font-bold text-xs tracking-widest uppercase">Functions measured</h3>
+          <h3 className="font-bold text-xs tracking-widest uppercase">{t('status.functionsMeasured')}</h3>
         </div>
-        <p className="text-3xl font-bold text-white tracking-tight mb-1">{functionCount} <span className="text-sm text-[#00ff9d] uppercase tracking-widest">{functionCount === 1 ? 'function' : 'functions'}</span></p>
-        <p className="text-[10px] text-[#00ff9d]/50 uppercase mt-1">Contract functions that appear in the history.</p>
+        <p className="text-3xl font-bold text-white tracking-tight mb-1">{functionCount} <span className="text-sm text-[#00ff9d] uppercase tracking-widest">{functionCount === 1 ? t('status.functionOne') : t('status.functionMany')}</span></p>
+        <p className="text-[10px] text-[#00ff9d]/50 uppercase mt-1">{t('status.functionsNote')}</p>
       </div>
     </div>
   );
