@@ -1,6 +1,8 @@
 import type { Snapshot } from './api';
 import { functionHistory, METRIC_KEYS } from './metrics';
 import type { FunctionRow, MetricKey } from './metrics';
+import { DEFAULT_THRESHOLDS } from './thresholds';
+import type { Thresholds } from './thresholds';
 
 // Trend rules (maintainer's decision, 2026-10-28). The thresholds match core's flag defaults:
 // --cap-warning-pct 80 and --max-delta-pct 10. They are fixed here; the page states them.
@@ -20,8 +22,29 @@ export interface CapTrend {
   recent: number[];
   // Percentage points per commit, from the fitted line.
   slope: number;
-  // Commits until CAP_WARNING_PCT at that slope; 0 when already reached.
+  // Commits until the cap level at that slope; 0 when already reached.
   commitsToWarning: number;
+  // The cap level this trend was found with; defaults to CAP_WARNING_PCT.
+  limitPct?: number;
+}
+
+// The straight-line estimate behind a cap alert, built from the numbers the alert states.
+// The line starts at the latest share and rises at the fitted slope, so it meets
+// CAP_WARNING_PCT where commitsToWarning says (before rounding up).
+export interface CapProjection {
+  // The measured shares, oldest first: the trend's own `recent`.
+  measured: number[];
+  slope: number;
+  // Commits after the latest measurement at which the line reaches the cap level,
+  // unrounded; null when the latest share is already there.
+  commitsToLimit: number | null;
+}
+
+export function capProjection(trend: CapTrend): CapProjection {
+  const limitPct = trend.limitPct ?? CAP_WARNING_PCT;
+  const latest = trend.recent[trend.recent.length - 1];
+  const commitsToLimit = trend.commitsToWarning === 0 ? null : (limitPct - latest) / trend.slope;
+  return { measured: trend.recent, slope: trend.slope, commitsToLimit };
 }
 
 // A metric rose in each of the function's last CREEP_RISES measurements and by at least
@@ -35,6 +58,8 @@ export interface CreepTrend {
   commits: string[];
   totalPct: number;
   largestStepPct: number;
+  // The creep total limit this trend was found with; defaults to CREEP_TOTAL_PCT.
+  limitPct?: number;
 }
 
 export type Trend = CapTrend | CreepTrend;
@@ -52,30 +77,23 @@ export function slope(values: number[]): number {
   return den === 0 ? 0 : num / den;
 }
 
-// Whether the measurements name more than one network, so they cannot be read as one trend.
-function mixesNetworks(window: FunctionRow[]): boolean {
-  return new Set(window.flatMap(r => (r.network === null ? [] : [r.network]))).size > 1;
-}
-
-function capTrend(name: string, measured: FunctionRow[]): CapTrend | null {
+function capTrend(name: string, measured: FunctionRow[], limitPct: number): CapTrend | null {
   const window = measured.slice(-CAP_WINDOW);
   if (window.length < CAP_WINDOW) return null;
-  if (mixesNetworks(window)) return null;
   // A window that mixes snapshots with and without a cap figure is not a trend.
   if (window.some(r => r.pctOfNetworkCap === null)) return null;
   const recent = window.map(r => r.pctOfNetworkCap as number);
   const latest = recent[recent.length - 1];
   const s = slope(recent);
-  if (latest >= CAP_WARNING_PCT) return { kind: 'cap', name, recent, slope: s, commitsToWarning: 0 };
+  if (latest >= limitPct) return { kind: 'cap', name, recent, slope: s, commitsToWarning: 0, limitPct };
   if (s <= 0) return null;
-  const commitsToWarning = Math.ceil((CAP_WARNING_PCT - latest) / s);
-  return commitsToWarning <= CAP_HORIZON_COMMITS ? { kind: 'cap', name, recent, slope: s, commitsToWarning } : null;
+  const commitsToWarning = Math.ceil((limitPct - latest) / s);
+  return commitsToWarning <= CAP_HORIZON_COMMITS ? { kind: 'cap', name, recent, slope: s, commitsToWarning, limitPct } : null;
 }
 
-function creepTrends(name: string, measured: FunctionRow[]): CreepTrend[] {
+function creepTrends(name: string, measured: FunctionRow[], limitPct: number): CreepTrend[] {
   const window = measured.slice(-(CREEP_RISES + 1));
   if (window.length < CREEP_RISES + 1) return [];
-  if (mixesNetworks(window)) return [];
   const trends: CreepTrend[] = [];
   for (const metric of METRIC_KEYS) {
     const values = window.map(r => r.values[metric]);
@@ -83,25 +101,26 @@ function creepTrends(name: string, measured: FunctionRow[]): CreepTrend[] {
     const v = values as number[];
     if (v[0] <= 0 || !v.every((x, i) => i === 0 || x > v[i - 1])) continue;
     const totalPct = ((v[v.length - 1] - v[0]) / v[0]) * 100;
-    if (totalPct < CREEP_TOTAL_PCT) continue;
+    if (totalPct < limitPct) continue;
     const largestStepPct = Math.max(...v.slice(1).map((x, i) => ((x - v[i]) / v[i]) * 100));
-    trends.push({ kind: 'creep', name, metric, values: v, commits: window.map(r => r.commit), totalPct, largestStepPct });
+    trends.push({ kind: 'creep', name, metric, values: v, commits: window.map(r => r.commit), totalPct, largestStepPct, limitPct });
   }
   return trends;
 }
 
 // Trends for every function in the latest snapshot. Measurements are the snapshots that
 // contain the function; a function removed from the latest snapshot is not flagged.
-export function findTrends(snapshots: Snapshot[]): Trend[] {
+// The limits default to the constants above; the page passes the reader's own (#117).
+export function findTrends(snapshots: Snapshot[], limits: Pick<Thresholds, 'capWarningPct' | 'creepTotalPct'> = DEFAULT_THRESHOLDS): Trend[] {
   if (snapshots.length === 0) return [];
   const trends: Trend[] = [];
   // Once per name: an older snapshot can repeat one (see uniqueFunction).
   const names = new Set(snapshots[snapshots.length - 1].functions.map(fn => fn.name));
   for (const name of names) {
     const measured = functionHistory(snapshots, name).filter(r => r.present);
-    const cap = capTrend(name, measured);
+    const cap = capTrend(name, measured, limits.capWarningPct);
     if (cap) trends.push(cap);
-    trends.push(...creepTrends(name, measured));
+    trends.push(...creepTrends(name, measured, limits.creepTotalPct));
   }
   return trends;
 }
@@ -111,6 +130,6 @@ export function capRuleApplies(snapshots: Snapshot[]): boolean {
   if (snapshots.length === 0) return false;
   return snapshots[snapshots.length - 1].functions.some(fn => {
     const window = functionHistory(snapshots, fn.name).filter(r => r.present).slice(-CAP_WINDOW);
-    return window.length === CAP_WINDOW && window.every(r => r.pctOfNetworkCap !== null) && !mixesNetworks(window);
+    return window.length === CAP_WINDOW && window.every(r => r.pctOfNetworkCap !== null);
   });
 }
