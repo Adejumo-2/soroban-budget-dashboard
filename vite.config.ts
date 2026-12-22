@@ -7,6 +7,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { headersFor, redirectFor } from './scripts/site-rules.ts'
 import type { VercelConfig } from './scripts/site-rules.ts'
+import { buildCommit } from './scripts/build-info.ts'
 
 // The response headers and redirects from vercel.json, and 404.html with status 404 for an unknown
 // address, in `npm run preview` too, so a local preview answers and blocks as the deployed site
@@ -37,6 +38,19 @@ function vercelRules(): Plugin {
   }
 }
 
+const commit = buildCommit(import.meta.dirname, process.env)
+
+// version.json names the deployed commit, so an open page can notice a newer version. Without Git
+// information there is no such file, and the page does not ask for it.
+function versionFile(): Plugin {
+  return {
+    name: 'version-file',
+    apply: 'build',
+    generateBundle() {
+      if (commit) this.emitFile({ type: 'asset', fileName: 'version.json', source: `${JSON.stringify({ commit })}\n` })
+    },
+  }
+}
 
 // Writes how much code each package adds to the build, for .github/scripts/bundle-size.mjs.
 function bundleParts(): Plugin {
@@ -62,7 +76,10 @@ function bundleParts(): Plugin {
 export default defineConfig({
   // Several pages and no fallback: an unknown address is not the dashboard.
   appType: 'mpa',
-  plugins: [react(), tailwindcss(), bundleParts(), vercelRules()],
+  plugins: [react(), tailwindcss(), bundleParts(), versionFile(), vercelRules()],
+  define: {
+    __BUILD_COMMIT__: JSON.stringify(commit),
+  },
   build: {
     rollupOptions: {
       // The dashboard, and the read-only chart page that may be framed (#196).

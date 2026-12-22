@@ -173,6 +173,40 @@ SCENARIOS.push(
       assert.equal(await page.getByRole('note', { name: 'Sample data' }).count(), 0);
     },
   },
+  {
+    name: 'footer and own links',
+    async run(page) {
+      await page.setViewportSize({ width: 320, height: 700 });
+      await page.goto(base);
+      await page.getByRole('note', { name: 'Sample data' }).waitFor({ timeout: 10000 });
+      const footer = page.getByRole('contentinfo');
+      await footer.getByRole('button', { name: 'Report a problem' }).focus();
+      await page.keyboard.press('Enter');
+      assert.match(await footer.innerText(), /Built-in sample data/);
+      // Below the page, never over it, and no wider than the screen.
+      const [content, box] = [await page.getByRole('main').boundingBox(), await footer.boundingBox()];
+      assert.ok(box.y >= content.y + content.height, 'the footer covers the page');
+      assert.ok(await footer.evaluate(element => element.scrollWidth <= element.clientWidth), 'the footer is too wide');
+      const own = await page.locator('a[href]').evaluateAll(links => links.map(link => link.href));
+      for (const href of new Set(own.filter(link => link.startsWith(base)))) {
+        assert.equal((await page.request.get(href)).status(), 200, `${href} is not a page of the site`);
+      }
+    },
+  },
+  {
+    name: 'newer version',
+    async run(page) {
+      await page.clock.install();
+      await page.route('**/version.json', route => route.fulfill({ json: { commit: 'f'.repeat(40) } }));
+      await page.goto(base);
+      await page.getByRole('note', { name: 'Sample data' }).waitFor({ timeout: 10000 });
+      assert.equal(await page.getByText('A newer version of this page').count(), 0);
+      await page.clock.fastForward('16:00');
+      await page.getByText('A newer version of this page').waitFor({ timeout: 10000 });
+      await page.getByRole('button', { name: 'Load it' }).click();
+      await page.getByText('A newer version of this page').waitFor({ state: 'detached', timeout: 10000 });
+    },
+  },
 );
 
 async function runScenario(browser, scenario) {

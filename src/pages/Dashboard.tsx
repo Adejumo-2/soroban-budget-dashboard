@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback, useContext, useRef } from 'react';
+import { useState, useEffect, useMemo, useCallback, useContext, useRef } from 'react';
 import { ArrowLeft, ChevronDown, Zap, Clock, FlaskConical, ScanSearch } from 'lucide-react';
 import type { GithubTag, SnapshotHistory } from '../api';
 import { fetchGithubTags, githubRepoFromUrl, resolveDataSource, sourceFromSearch } from '../api';
@@ -63,6 +63,8 @@ import { shortCommit } from '../notes';
 import CommitNotes from '../components/CommitNotes';
 import { usePageTitle } from '../usePageTitle';
 import { sourceName } from '../pageTitle';
+import { sourceKind } from '../problemReport';
+import type { SourceKind } from '../problemReport';
 import type { PageState } from '../pageTitle';
 import type { FetchInfo, HistoryState } from '../useHistory';
 import type { MetricSeries } from '../components/MetricChart';
@@ -947,7 +949,7 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
   );
 }
 
-function Dashboard() {
+function Dashboard({ onSourceKind }: { onSourceKind: (kind: SourceKind) => void }) {
   const { t, language } = useI18n();
   const [initialSource] = useState(() => sourceFromSearch(window.location.search));
   const { source, state, refresh, load, progress } = useHistory(initialSource);
@@ -960,6 +962,8 @@ function Dashboard() {
       return source;
     }
   }, [source]);
+  const kind = sourceKind(source);
+  useEffect(() => onSourceKind(kind), [kind, onSourceKind]);
   // Kept here, so the selection survives loading another source.
   const [selection, setSelection] = useState<string[]>([]);
   // The section the charts show and the history it was chosen on. Any other history, from another
