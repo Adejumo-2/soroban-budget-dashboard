@@ -4,7 +4,7 @@ The dashboard charts the resource-cost history that the [Budget Gate Action](htt
 
 ## Data flow
 
-```
+```text
 history.json on the repo's history branch          the browser
 (written by the Action on default-branch pushes)   ┌───────────────────────────────┐
   raw.githubusercontent.com/... (https://)  ──────►│ api.ts   fetch + validate      │
@@ -21,6 +21,9 @@ history.json on the repo's history branch          the browser
 - **`src/trends.ts`** finds trend alerts: a metric heading toward the cap alert level (80% by default) within 10 commits, or creeping up in each of the last 3 measurements by the creep limit (10% or more by default) in total.
 - **`src/thresholds.ts`** holds the reader's own limits, kept in this browser (`localStorage`) with defaults and validation; the page passes them to `metrics.ts` and `trends.ts`.
 - **`src/pages/Dashboard.tsx`** and **`src/components/`** render the summary cards, the three charts (CPU instructions, read/write bytes, footprint entries) and the drill-down tables.
+
+- **`vite.config.ts`** fills in the commit the site is built from and the newest entries of `CHANGELOG.md`, and writes `version.json`, which an open page compares with its own commit to notice a newer version.
+- **`404.html`** is plain HTML for unknown addresses; `public/not-found.js` adds the Back button and the offer to open `/owner/repo` as a data source.
 
 ## Key decisions
 
