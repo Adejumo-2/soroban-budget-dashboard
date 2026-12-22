@@ -126,19 +126,69 @@ const SCENARIOS = [
   },
 ];
 
+// A page's own console error for its 404 answer, which is what these scenarios ask for.
+const NOT_FOUND_MESSAGE = /status of 404/;
+SCENARIOS.push(
+  {
+    name: 'wrong address',
+    expected: NOT_FOUND_MESSAGE,
+    async run(page) {
+      await page.goto(base);
+      const response = await page.goto(`${base}no-such-page`);
+      assert.equal(response.status(), 404);
+      await page.getByRole('heading', { name: 'Page not found' }).waitFor();
+      assert.equal(await page.getByText('looks like the GitHub repository').isVisible(), false);
+      await page.getByRole('button', { name: 'Go back' }).click();
+      await page.getByRole('note', { name: 'Sample data' }).waitFor({ timeout: 10000 });
+      assert.equal(page.url(), base);
+    },
+  },
+  {
+    name: 'wrong address without JavaScript',
+    expected: NOT_FOUND_MESSAGE,
+    javaScriptEnabled: false,
+    async run(page) {
+      const response = await page.goto(`${base}owner/repo`);
+      assert.equal(response.status(), 404);
+      assert.equal(await page.getByText("use your browser's Back button").isVisible(), true);
+      assert.equal(await page.getByRole('button').count(), 0);
+      assert.equal(await page.getByText('looks like the GitHub repository').isVisible(), false);
+      await page.getByRole('link', { name: 'Go to the dashboard' }).click();
+      assert.equal(page.url(), base);
+    },
+  },
+  {
+    name: 'repository address',
+    expected: NOT_FOUND_MESSAGE,
+    async run(page) {
+      await page.goto(`${base}BudgetGate/some.repo`);
+      assert.equal(await page.locator('#repository-name').innerText(), 'BudgetGate/some.repo');
+      await page.route('https://api.github.com/**', route => route.fulfill({
+        // GitHub's type for a file; application/json would be the listing of a folder.
+        status: 200, contentType: 'application/vnd.github.v3.raw; charset=utf-8', headers: { 'access-control-allow-origin': '*' }, body: HISTORY,
+      }));
+      await page.getByRole('link', { name: 'Open it as a data source' }).click();
+      await page.getByRole('button', { name: 'Show history of bump', exact: true }).first().waitFor({ timeout: 10000 });
+      assert.equal(await page.getByPlaceholder('Data source URL').inputValue(), 'BudgetGate/some.repo');
+      assert.equal(await page.getByRole('note', { name: 'Sample data' }).count(), 0);
+    },
+  },
+);
+
 async function runScenario(browser, scenario) {
   const context = await browser.newContext({
     viewport: { width: 1280, height: 900 },
     timezoneId: 'UTC',
     locale: 'en-US',
     reducedMotion: 'reduce',
+    javaScriptEnabled: scenario.javaScriptEnabled ?? true,
   });
   await context.tracing.start({ screenshots: true, snapshots: true, sources: true });
   const page = await context.newPage();
   const problems = [];
   page.on('pageerror', error => problems.push(`Uncaught page error: ${error.message}`));
   page.on('console', message => {
-    if (message.type() === 'error') problems.push(`Console error: ${message.text()}`);
+    if (message.type() === 'error' && !scenario.expected?.test(message.text())) problems.push(`Console error: ${message.text()}`);
   });
   // Keep every request on this machine. Fonts and links to other hosts get an empty answer,
   // so the test needs no outside host and logs no network errors.

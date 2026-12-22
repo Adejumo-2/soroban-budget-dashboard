@@ -7,6 +7,7 @@ import { LANGUAGES } from '../i18n/core';
 import type { Language } from '../i18n/core';
 
 interface HeaderProps {
+  initialSource: string;
   onApplySource: (url: string) => void;
   recentSources: string[];
   onRemoveRecent: (url: string) => void;
@@ -15,7 +16,7 @@ interface HeaderProps {
   refreshing: boolean;
 }
 
-function Header({ onApplySource, recentSources, onRemoveRecent, onClearRecent, onShowShortcuts, refreshing }: HeaderProps) {
+function Header({ initialSource, onApplySource, recentSources, onRemoveRecent, onClearRecent, onShowShortcuts, refreshing }: HeaderProps) {
   const { t, language, setLanguage } = useI18n();
   const [choice, setChoice] = useTheme();
   return (
@@ -69,7 +70,7 @@ function Header({ onApplySource, recentSources, onRemoveRecent, onClearRecent, o
 
         <ThemeSwitch choice={choice} onChoose={setChoice} />
 
-        <SourceForm onApply={onApplySource} recentSources={recentSources} onRemoveRecent={onRemoveRecent} onClearRecent={onClearRecent} refreshing={refreshing} />
+        <SourceForm initialUrl={initialSource} onApply={onApplySource} recentSources={recentSources} onRemoveRecent={onRemoveRecent} onClearRecent={onClearRecent} refreshing={refreshing} />
       </div>
     </header>
   );

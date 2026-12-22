@@ -1,7 +1,7 @@
 import { useState, useMemo, useCallback, useContext, useRef } from 'react';
 import { ArrowLeft, ChevronDown, Zap, Clock, FlaskConical, ScanSearch } from 'lucide-react';
 import type { GithubTag, SnapshotHistory } from '../api';
-import { fetchGithubTags, githubRepoFromUrl, resolveDataSource } from '../api';
+import { fetchGithubTags, githubRepoFromUrl, resolveDataSource, sourceFromSearch } from '../api';
 import { comparisonRows, functionHistory, functionKey, functionSummaries, detectRegressions, regressionOffenders, seriesChanges, hasUsableMemory, largestRegression, METRIC_LABELS, MAX_COMPARED, MEMORY_KEY, memoryRows, METRIC_KEYS, metricValue, snapshotDetail, toChartPoints, toRelativePoints, withRegressionMarks } from '../metrics';
 import type { ChartPoint, MetricKey, SeriesRow } from '../metrics';
 import { buildChartCsv, chartCsvFilename, CSV_METRIC_COLUMNS, CSV_METRIC_UNITS, triggerDownload } from '../export';
@@ -949,7 +949,8 @@ function HistoryView({ history, fetchInfo, selection: requestedSelection, onSele
 
 function Dashboard() {
   const { t, language } = useI18n();
-  const { source, state, refresh, load, progress } = useHistory();
+  const [initialSource] = useState(() => sourceFromSearch(window.location.search));
+  const { source, state, refresh, load, progress } = useHistory(initialSource);
   // The address that is really loaded, e.g. github://owner/repo/budgetgate-history/history.json
   // when the reader typed owner/repo (#99). An invalid source stays as typed until the error shows.
   const resolvedSource = useMemo(() => {
@@ -1009,6 +1010,8 @@ function Dashboard() {
     if (next !== source) {
       setRange(null);
       setSelectedNetwork(null);
+      // The address names the source the page opened with, so it would be wrong for another one.
+      if (sourceFromSearch(window.location.search)) window.history.replaceState(window.history.state, '', window.location.pathname);
     }
     if (!keepIndex) setIndexSource(null);
     load(next);
@@ -1119,7 +1122,7 @@ function Dashboard() {
 
   return (
     <div className="min-h-screen p-4 md:p-8 relative z-10 selection:bg-accent selection:text-on-accent">
-      <Header onApplySource={applySource} recentSources={recentSources} onRemoveRecent={removeRecent} onClearRecent={clearRecent} onShowShortcuts={() => setHelpOpen(true)} refreshing={refresh?.status === 'refreshing'} />
+      <Header initialSource={initialSource} onApplySource={applySource} recentSources={recentSources} onRemoveRecent={removeRecent} onClearRecent={clearRecent} onShowShortcuts={() => setHelpOpen(true)} refreshing={refresh?.status === 'refreshing'} />
       {helpOpen && <ShortcutsHelp enabled={shortcutsEnabled} onEnabledChange={changeShortcutsEnabled} onClose={() => setHelpOpen(false)} />}
 
       <TimeSettingsContext.Provider value={{ ...timeSettings, locale: language }}>
