@@ -98,7 +98,7 @@ jobs:
         chmod -R a+rX "$RUNNER_TEMP/histories"
         docker run -d --name dashboard -p 8080:8080 \
           -v "$RUNNER_TEMP/histories:/usr/share/nginx/html/histories:ro" budgetgate-dashboard:ci
-        for i in $(seq 1 30); do curl -sf http://localhost:8080/ > /dev/null && break; sleep 1; done
+        for _ in $(seq 1 30); do curl -sf http://localhost:8080/ > /dev/null && break; sleep 1; done
         test "$(docker exec dashboard id -u)" = 101
 
     - name: Check the page, the history and the headers
