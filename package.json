@@ -18,6 +18,7 @@
     "build": "tsc -b && vite build",
     "size": "node .github/scripts/bundle-size.mjs",
     "lint": "oxlint",
+    "check:changelog": "node scripts/changelog.ts",
     "preview": "vite preview",
     "generate-history": "node scripts/generate-history.ts",
     "test": "vitest run",

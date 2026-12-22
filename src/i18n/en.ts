@@ -417,6 +417,9 @@ const en = {
   'version.new': 'A newer version of this page is available. Loading it starts the page again, so you will have to load your data source again.',
   'version.load': 'Load it',
   'version.later': 'Not now',
+  'news.title': 'What is new',
+  'news.read': 'Mark as read',
+  'news.all': 'All changes',
 } as const;
 
 export default en;

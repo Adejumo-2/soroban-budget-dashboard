@@ -8,6 +8,7 @@ import { resolve } from 'node:path'
 import { headersFor, redirectFor } from './scripts/site-rules.ts'
 import type { VercelConfig } from './scripts/site-rules.ts'
 import { buildCommit } from './scripts/build-info.ts'
+import { parseChangelog } from './scripts/changelog.ts'
 
 // The response headers and redirects from vercel.json, and 404.html with status 404 for an unknown
 // address, in `npm run preview` too, so a local preview answers and blocks as the deployed site
@@ -39,6 +40,8 @@ function vercelRules(): Plugin {
 }
 
 const commit = buildCommit(import.meta.dirname, process.env)
+// What the page shows as new: the newest few entries of the changelog.
+const news = parseChangelog(readFileSync(new URL('./CHANGELOG.md', import.meta.url), 'utf8')).entries.slice(0, 6)
 
 // version.json names the deployed commit, so an open page can notice a newer version. Without Git
 // information there is no such file, and the page does not ask for it.
@@ -79,6 +82,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss(), bundleParts(), versionFile(), vercelRules()],
   define: {
     __BUILD_COMMIT__: JSON.stringify(commit),
+    __NEWS__: JSON.stringify(news),
   },
   build: {
     rollupOptions: {

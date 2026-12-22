@@ -65,6 +65,7 @@ import { usePageTitle } from '../usePageTitle';
 import { sourceName } from '../pageTitle';
 import { sourceKind } from '../problemReport';
 import type { SourceKind } from '../problemReport';
+import WhatsNew from '../components/WhatsNew';
 import type { PageState } from '../pageTitle';
 import type { FetchInfo, HistoryState } from '../useHistory';
 import type { MetricSeries } from '../components/MetricChart';
@@ -1131,6 +1132,7 @@ function Dashboard({ onSourceKind }: { onSourceKind: (kind: SourceKind) => void 
 
       <TimeSettingsContext.Provider value={{ ...timeSettings, locale: language }}>
         <main className="max-w-7xl mx-auto space-y-8 relative z-10 font-mono">
+          <WhatsNew />
           <TimeControls settings={timeSettings} onChange={changeTimeSettings} />
           <ThresholdSettings thresholds={thresholds} onChange={changeThresholds} />
           {refresh?.status === 'failed' && <RefreshFailed refresh={refresh} />}

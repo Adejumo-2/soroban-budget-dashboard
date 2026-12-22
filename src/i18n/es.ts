@@ -418,6 +418,9 @@ const es: Record<string, string> = {
   'version.new': 'Hay una versión más reciente de esta página. Al cargarla, la página empieza de nuevo y tendrás que volver a cargar tu fuente de datos.',
   'version.load': 'Cargarla',
   'version.later': 'Ahora no',
+  'news.title': 'Novedades',
+  'news.read': 'Marcar como leído',
+  'news.all': 'Todos los cambios',
 };
 
 export default es;
