@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import bugForm from '../.github/ISSUE_TEMPLATE/01-bug.yml?raw';
 import { PLACES, placeOf, reportUrl, SOURCE_KINDS, sourceKind } from './problemReport';
 
+const normalizedBugForm = bugForm.replaceAll('\r\n', '\n');
+
 // The options of one dropdown in the form.
 function options(id: string): string[] {
-  const field = bugForm.split(/^ {2}- type: /m).find(part => part.includes(`id: ${id}\n`)) ?? '';
+  const field = normalizedBugForm.split(/^ {2}- type: /m).find(part => part.includes(`id: ${id}\n`)) ?? '';
   return [...field.matchAll(/^ {8}- (.+)$/gm)].map(match => match[1]);
 }
 
@@ -14,7 +16,7 @@ describe('problem report', () => {
     expect(Object.values(PLACES)).toEqual(options('where-seen'));
     const url = new URL(reportUrl({ version: 'v', browser: 'b', source: 's', place: 'p' }));
     expect(url.searchParams.get('template')).toBe('01-bug.yml');
-    for (const id of [...url.searchParams.keys()].filter(key => key !== 'template')) expect(bugForm).toContain(`    id: ${id}\n`);
+    for (const id of [...url.searchParams.keys()].filter(key => key !== 'template')) expect(normalizedBugForm).toContain(`    id: ${id}\n`);
   });
 
   it.each([

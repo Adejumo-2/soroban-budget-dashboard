@@ -9,7 +9,7 @@ const FOLDER = '.github/workflows';
 
 export function workflowProblems(file: string, yaml: string): string[] {
   const problems: string[] = [];
-  const lines = yaml.split('\n');
+  const lines = yaml.replaceAll('\r\n', '\n').split('\n');
   if (!/^permissions:/m.test(yaml)) problems.push(`${file}: no permissions for the whole workflow`);
   if (/^\s*permissions:\s*(?:write-all|read-all)/m.test(yaml)) problems.push(`${file}: name each permission instead of write-all or read-all`);
   lines.forEach((line, index) => {
