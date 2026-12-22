@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
 import ErrorBoundary from './components/ErrorBoundary';
-import Footer from './components/Footer';
 import NewVersionNotice from './components/NewVersionNotice';
 import SiteFooter from './components/SiteFooter';
 import Dashboard from './pages/Dashboard';
@@ -30,8 +29,7 @@ function App() {
           </Routes>
         </Router>
       </ErrorBoundary>
-      <Footer cleared={cleared} onCleared={onCleared} />
-      <SiteFooter source={sourceKind} />
+      <SiteFooter source={sourceKind} cleared={cleared} onCleared={onCleared} />
     </I18nProvider>
   );
 }

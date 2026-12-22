@@ -1,6 +1,8 @@
 import { useId, useState } from 'react';
 import type { ReactNode } from 'react';
 import { BUILD_COMMIT } from '../buildInfo';
+import type { StoredItem } from '../browserStorage';
+import Footer from './Footer';
 import { useI18n } from '../i18n';
 import { PLACES, placeOf, reportUrl, SOURCE_KINDS } from '../problemReport';
 import type { ProblemReport, SourceKind } from '../problemReport';
@@ -9,6 +11,8 @@ import { ACTION_URL, CHANGELOG_URL, CODE_URL, CORE_URL, DISCUSSIONS_URL, DOCS_RE
 interface SiteFooterProps {
   source: SourceKind;
   commit?: string | null;
+  cleared?: StoredItem[] | null;
+  onCleared?: (items: StoredItem[]) => void;
 }
 
 const PROJECT_LINKS = [
@@ -30,7 +34,7 @@ function FooterLink({ href, children }: { href: string; children: ReactNode }) {
 }
 
 // In the flow of the page, so it never covers anything.
-function SiteFooter({ source, commit = BUILD_COMMIT }: SiteFooterProps) {
+function SiteFooter({ source, commit = BUILD_COMMIT, cleared = null, onCleared }: SiteFooterProps) {
   const { t } = useI18n();
   const [reportOpen, setReportOpen] = useState(false);
   const reportId = useId();
@@ -86,6 +90,7 @@ function SiteFooter({ source, commit = BUILD_COMMIT }: SiteFooterProps) {
             <li key={repo.href}><FooterLink href={repo.href}>{repo.name}</FooterLink>: {t(repo.purpose)}</li>
           ))}
         </ul>
+        {onCleared && <Footer cleared={cleared} onCleared={onCleared} embedded />}
       </div>
     </footer>
   );
