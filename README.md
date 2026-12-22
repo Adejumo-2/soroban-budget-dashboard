@@ -247,3 +247,5 @@ See [SECURITY.md](SECURITY.md).
 ## License
 
 [MIT](LICENSE)
+
+See [the missing page](docs/no-such-page.md) and [a missing heading](CONTRIBUTING.md#no-such-heading).
